@@ -7,6 +7,9 @@ mod monitor;
 mod saved;
 mod watcher;
 
+#[cfg(test)]
+mod tests;
+
 pub use kennel::{
     CloseError, Closed, FindError, Kennel, Ready, RemoveError, StartError, StartOptions, StopError,
 };

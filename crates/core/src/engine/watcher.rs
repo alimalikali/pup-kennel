@@ -254,7 +254,8 @@ impl Watcher {
             return;
         }
         self.next_visitor_check = now + VISITOR_CHECK;
-        let free = self.without_visitors(drowsy.iter().map(|(unit, _)| unit.cgroup_id));
+        let cgroup_ids: Vec<u64> = drowsy.iter().map(|(unit, _)| unit.cgroup_id).collect();
+        let free = self.without_visitors(&cgroup_ids);
         for (unit, limit) in &mut drowsy {
             if !free.contains(&unit.cgroup_id) {
                 self.idle.restart(&unit.project, now);
@@ -268,26 +269,25 @@ impl Watcher {
         }
     }
 
-    /// Which of these projects listen on a port and have no visitor now.
+    /// Which of these projects listen on a port and have no visitor now, by their cgroup numbers.
     ///
     /// A project that does not listen can't be visited, so nobody could wake it either. And while the
     /// kernel does not answer, somebody may be connected.
-    fn without_visitors(&mut self, cgroup_ids: impl Iterator<Item = u64>) -> Vec<u64> {
+    fn without_visitors(&mut self, cgroup_ids: &[u64]) -> Vec<u64> {
         if self.probe.refresh().is_err() {
             return Vec::new();
         }
-        let listeners = &self.probe.snapshot().listeners;
-        let ports_of = |cgroup_id: u64| -> Vec<Port> {
-            let own = listeners.iter().filter(|listener| listener.cgroup_id == cgroup_id);
-            own.map(|listener| listener.port).collect()
-        };
-        cgroup_ids
-            .filter(|&cgroup_id| {
-                let ports = ports_of(cgroup_id);
-                let visitors = self.probe.visitors(&ports);
-                !ports.is_empty() && visitors.is_ok_and(|visitors| visitors.values().all(|&count| count == 0))
-            })
-            .collect()
+        let listeners = self.probe.snapshot().listeners.iter();
+        let doors: Vec<(u64, Port)> = listeners
+            .filter(|listener| cgroup_ids.contains(&listener.cgroup_id))
+            .map(|listener| (listener.cgroup_id, listener.port))
+            .collect();
+        let ports: Vec<Port> = doors.iter().map(|(_, port)| *port).collect();
+        let Ok(visitors) = self.probe.visitors(&ports) else { return Vec::new() };
+        let is_visited = |port: &Port| visitors.get(port).is_some_and(|&count| count > 0);
+        let doors_of = |id: u64| doors.iter().filter(move |(owner, _)| *owner == id).map(|(_, port)| port);
+        let is_free = |id: &u64| doors_of(*id).next().is_some() && !doors_of(*id).any(is_visited);
+        cgroup_ids.iter().copied().filter(is_free).collect()
     }
 
     /// Wake everybody, also when one of them does not wake up.
