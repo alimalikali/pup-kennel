@@ -1,12 +1,13 @@
-import { Action, Entry, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone } from "data.slint";
+import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone } from "data.slint";
+import { ProjectForm } from "form.slint";
 import { MemoryBar, Ports, Readings } from "page.slint";
 import { Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine } from "rows.slint";
-import { ScrollBar } from "scroll.slint";
+import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
-import { Reveal, Theme } from "theme.slint";
+import { Theme } from "theme.slint";
 
-export { Action, Entry, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone }
+export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone }
 
 export component AppWindow inherits Window {
     in property <string> headline;
@@ -25,6 +26,14 @@ export component AppWindow inherits Window {
     in property <[Found]> answers;
     in property <int> selected-answer;
 
+    in property <FormView> form;
+    in-out property <string> form-folder;
+    in-out property <string> form-name;
+    in-out property <string> form-command;
+    in-out property <string> form-port;
+    in property <[string]> form-commands;
+    in property <[string]> sleep-choices;
+
     // Room between the margins, which decides what fits into the memory bar.
     out property <length> page-width: root.width - 2 * Theme.margin;
     property <bool> narrow: root.width < 860px;
@@ -38,7 +47,7 @@ export component AppWindow inherits Window {
     }
 
     public function scroll-to-end() {
-        page.content-y = min(0px, page.height - page.content-height);
+        page.scroll-to-end();
     }
 
     callback resized;
@@ -52,6 +61,14 @@ export component AppWindow inherits Window {
     callback select-answer(index: int);
     callback press-answer(index: int);
     callback act-on-answer(index: int, action: Action);
+    callback type-in-form(field: Field, text: string);
+    callback look-into-folder;
+    callback choose-folder;
+    callback choose-sleep(index: int);
+    callback save-form;
+    callback close-form;
+    callback remove-project;
+    callback keep-project;
     callback toggle-panel-icon;
     callback show-about;
 
@@ -70,10 +87,10 @@ export component AppWindow inherits Window {
         clicked => { resting.focus(); }
     }
 
-    page := Flickable {
+    page := ScrollPage {
         y: 78px;
         height: root.height - self.y;
-        mouse-drag-pan-enabled: false;
+        is-covered: root.form.open;
 
         VerticalLayout {
             padding-left: Theme.margin;
@@ -213,15 +230,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    ScrollBar {
-        x: root.width - self.width;
-        y: page.y;
-        height: page.height;
-        visible-height: page.height;
-        content-height: page.content-height;
-        content-y <=> page.content-y;
-    }
-
     // Holds the keyboard focus until somebody moves it. The next stop is the search box.
     resting := FocusScope {
         focus-on-click: false;
@@ -253,6 +261,24 @@ export component AppWindow inherits Window {
         act(index, action) => { root.act-on-answer(index, action); }
     }
 
+    if root.form.open: ProjectForm {
+        view: root.form;
+        folder <=> root.form-folder;
+        name <=> root.form-name;
+        command <=> root.form-command;
+        port <=> root.form-port;
+        commands: root.form-commands;
+        sleep-choices: root.sleep-choices;
+        edited(field, text) => { root.type-in-form(field, text); }
+        look-into-folder => { root.look-into-folder(); }
+        choose-folder => { root.choose-folder(); }
+        choose-sleep(index) => { root.choose-sleep(index); }
+        save => { root.save-form(); }
+        cancel => { root.close-form(); }
+        remove => { root.remove-project(); }
+        keep => { root.keep-project(); }
+    }
+
     // Slint copies only out of a text input.
     clipboard := TextInput {
         visible: false;
@@ -263,16 +289,5 @@ export component AppWindow inherits Window {
         clipboard.text = text;
         clipboard.select-all();
         clipboard.copy();
-    }
-
-    // Scrolls to what the keyboard reached.
-    property <int> revealed: Reveal.count;
-    changed revealed => {
-        let top = Reveal.y - page.absolute-position.y;
-        if (top < 12px) {
-            page.content-y = min(0px, page.content-y + 12px - top);
-        } else if (top + Reveal.height > page.height - 12px) {
-            page.content-y -= top + Reveal.height - page.height + 12px;
-        }
     }
 }

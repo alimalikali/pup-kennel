@@ -2,17 +2,31 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc::Sender};
 
-use slint::{ComponentHandle as _, PlatformError};
+use slint::{ComponentHandle as _, PlatformError, SharedString};
 
 use super::{
     desktop,
+    form::Form,
     list::List,
     state::{Effect, State, View},
 };
 use crate::{
     messages::{Event, Request},
-    ui::{AppWindow, Entry, Found, MemoryPart, PortItem, Reading},
+    ui::{AppWindow, Entry, FormView, Found, MemoryPart, PortItem, Reading},
 };
+
+/// Something people do in the window, as a change of what it knows.
+macro_rules! on {
+    ($screen:ident, |$($argument:ident),*| $change:expr) => {{
+        let screen = Rc::downgrade($screen);
+        move |$($argument),*| {
+            if let Some(screen) = screen.upgrade() {
+                screen.did($change);
+            }
+        }
+    }};
+    ($screen:ident, || $change:expr) => { on!($screen, | | $change) };
+}
 
 /// The window and its state.
 pub struct Screen {
@@ -30,6 +44,8 @@ struct Lists {
     ports: List<PortItem>,
     memory: List<MemoryPart>,
     answers: List<Found>,
+    form_commands: List<SharedString>,
+    sleep_choices: List<SharedString>,
 }
 
 impl Screen {
@@ -44,6 +60,8 @@ impl Screen {
             ports: List::new(),
             memory: List::new(),
             answers: List::new(),
+            form_commands: List::new(),
+            sleep_choices: List::new(),
         };
         app.set_readings(lists.readings.model());
         app.set_projects(lists.projects.model());
@@ -52,6 +70,8 @@ impl Screen {
         app.set_ports(lists.ports.model());
         app.set_memory(lists.memory.model());
         app.set_answers(lists.answers.model());
+        app.set_form_commands(lists.form_commands.model());
+        app.set_sleep_choices(lists.sleep_choices.model());
         let screen =
             Rc::new(Self { app, state: RefCell::new(State::new(home)), lists, requests: RefCell::new(None) });
         screen.connect();
@@ -99,6 +119,10 @@ impl Screen {
             memory,
             typed,
             answers,
+            form,
+            form_texts,
+            form_commands,
+            sleep_choices,
             ..
         } = view;
         self.app.set_headline(headline.into());
@@ -117,6 +141,29 @@ impl Screen {
         }
         self.lists.answers.show(answers, |answer| answer.title.clone());
         self.app.set_selected_answer(i32::try_from(view.selected_answer).unwrap_or_default());
+        self.draw_form(form, form_texts);
+        let texts = |texts: Vec<String>| texts.into_iter().map(SharedString::from).collect();
+        self.lists.form_commands.show(texts(form_commands), SharedString::clone);
+        self.lists.sleep_choices.show(texts(sleep_choices), SharedString::clone);
+    }
+
+    fn draw_form(&self, form: FormView, texts: [String; 4]) {
+        let app = &self.app;
+        let [folder, name, command, port] = texts;
+        // Setting a text moves the cursor in it, so only texts that differ are set.
+        if app.get_form_folder() != folder.as_str() {
+            app.set_form_folder(folder.into());
+        }
+        if app.get_form_name() != name.as_str() {
+            app.set_form_name(name.into());
+        }
+        if app.get_form_command() != command.as_str() {
+            app.set_form_command(command.into());
+        }
+        if app.get_form_port() != port.as_str() {
+            app.set_form_port(port.into());
+        }
+        app.set_form(form);
     }
 
     fn change(&self, change: impl FnOnce(&mut State) -> Vec<Effect>) {
@@ -144,55 +191,35 @@ impl Screen {
 
     fn connect(self: &Rc<Self>) {
         let app = &self.app;
-        let screen: std::rc::Weak<Self> = Rc::downgrade(self);
-        let with = move |act: &dyn Fn(&Self)| {
+        let screen = Rc::downgrade(self);
+        app.on_resized(move || {
             if let Some(screen) = screen.upgrade() {
-                act(&screen);
+                screen.draw();
             }
-        };
-        app.on_resized({
-            let with = with.clone();
-            move || with(&|screen| screen.draw())
         });
-        app.on_act_on_project({
-            let with = with.clone();
-            move |key, action| with(&|screen| screen.did(|state| state.act_on_project(&key, action)))
-        });
-        app.on_act_on_server({
-            let with = with.clone();
-            move |key, action| with(&|screen| screen.did(|state| state.act_on_server(&key, action)))
-        });
-        app.on_stop_all_left_running({
-            let with = with.clone();
-            move || with(&|screen| screen.did(State::stop_all_left_running))
-        });
-        app.on_toggle_panel_icon({
-            let with = with.clone();
-            move || with(&|screen| screen.did(State::toggle_panel_icon))
-        });
-        app.on_pick_port({
-            let with = with.clone();
-            move |port| with(&|screen| screen.did(|state| state.look_for(&port)))
-        });
-        app.on_look_for({
-            let with = with.clone();
-            move |text| with(&|screen| screen.did(|state| state.look_for(&text)))
-        });
-        app.on_step_answer({
-            let with = with.clone();
-            move |by| with(&|screen| screen.did(|state| state.step_answer(by)))
-        });
-        app.on_select_answer({
-            let with = with.clone();
-            move |index| with(&|screen| screen.did(|state| state.select_answer(place(index))))
-        });
-        app.on_press_answer({
-            let with = with.clone();
-            move |index| with(&|screen| screen.did(|state| state.press_answer(place(index))))
-        });
-        app.on_act_on_answer(move |index, action| {
-            with(&|screen| screen.did(|state| state.act_on_answer(place(index), action)));
-        });
+        app.on_act_on_project(on!(self, |key, action| |state| state.act_on_project(&key, action)));
+        app.on_act_on_server(on!(self, |key, action| |state| state.act_on_server(&key, action)));
+        app.on_stop_all_left_running(on!(self, || State::stop_all_left_running));
+        app.on_toggle_panel_icon(on!(self, || State::toggle_panel_icon));
+
+        app.on_pick_port(on!(self, |port| |state| state.look_for(&port)));
+        app.on_look_for(on!(self, |text| |state| state.look_for(&text)));
+        app.on_step_answer(on!(self, |by| |state| state.step_answer(by)));
+        app.on_select_answer(on!(self, |index| |state| state.select_answer(place(index))));
+        app.on_press_answer(on!(self, |index| |state| state.press_answer(place(index))));
+        app.on_act_on_answer(on!(self, |index, action| |state| state.act_on_answer(place(index), action)));
+
+        app.on_add_folder(on!(self, || State::add_folder));
+        app.on_type_in_form(on!(self, |line, text| |state| state.with_form(|form| form.type_in(line, &text))));
+        app.on_look_into_folder(on!(self, || |state| state.with_form(|form| form.look_into_folder())));
+        app.on_choose_folder(on!(self, || |_| vec![Effect::Ask(Request::PickFolder)]));
+        app.on_choose_sleep(
+            on!(self, |index| |state| state.with_form(|form| form.choose_sleep(place(index))))
+        );
+        app.on_save_form(on!(self, || |state| state.with_form(Form::save)));
+        app.on_close_form(on!(self, || State::close_form));
+        app.on_remove_project(on!(self, || |state| state.with_form(Form::remove)));
+        app.on_keep_project(on!(self, || |state| state.with_form(Form::keep)));
     }
 }
 

@@ -1,6 +1,7 @@
 //! The window: it draws what `present` says and passes on what people do.
 
 mod desktop;
+mod form;
 mod list;
 mod screen;
 mod search;

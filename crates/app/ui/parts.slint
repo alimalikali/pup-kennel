@@ -2,10 +2,10 @@ import { Metal } from "data.slint";
 import { Reveal, Theme } from "theme.slint";
 
 // What pressing a button means.
-export enum Weight { plain, go, wake, end, quiet, quiet-end }
+export enum Weight { plain, main, go, wake, end, quiet, quiet-end }
 
 // Fills its parent and draws a ring around it.
-export component FocusRing {
+export component FocusRing inherits Rectangle {
     in property <length> radius: 7px;
 
     Rectangle {
@@ -28,6 +28,8 @@ export component PushButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> side: 15px;
     in property <length> text-size: 15px;
+    // A longer text is cut.
+    in property <length> longest: 1000px;
     out property <bool> has-focus: scope.has-focus;
     callback clicked;
 
@@ -39,17 +41,19 @@ export component PushButton inherits Rectangle {
     property <color> face: weight == Weight.go ? Theme.meadow
         : weight == Weight.wake ? Theme.dusk
         : weight == Weight.end ? Theme.coral
+        : weight == Weight.main ? Theme.chalk
         : on-board ? Theme.rim
         : Theme.board;
     property <color> ink: weight == Weight.go ? Theme.meadow-ink
         : weight == Weight.wake ? Theme.dusk-ink
         : weight == Weight.end ? Theme.coral-ink
+        : weight == Weight.main ? Theme.field
         : weight == Weight.quiet ? Theme.mist
         : weight == Weight.quiet-end ? Theme.coral
         : Theme.chalk;
 
     height: 34px;
-    width: words.preferred-width + 2 * side;
+    width: min(words.preferred-width + 2 * side, longest);
     horizontal-stretch: 0;
     border-radius: 7px;
     background: touch.pressed ? face.darker(15%)
@@ -65,8 +69,10 @@ export component PushButton inherits Rectangle {
 
     words := Text {
         x: root.side;
+        width: parent.width - 2 * root.side;
         height: parent.height;
         text: root.text;
+        overflow: elide;
         color: root.ink;
         font-size: root.text-size;
         font-weight: 500;

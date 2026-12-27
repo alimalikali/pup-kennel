@@ -8,7 +8,8 @@ use std::{
 };
 
 use kennel_core::{
-    Overview,
+    Draft, Overview,
+    detect::Suggestion,
     testing::{HOME, demo_overview, port},
 };
 use slint::{
@@ -20,7 +21,7 @@ use slint::{
 };
 
 use super::screen::Screen;
-use crate::messages::{Event, Request, Task};
+use crate::messages::{Event, Outcome, Request, Task};
 
 /// A platform with one window that lives only in memory. Every test has its own thread and so its own.
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -68,16 +69,22 @@ impl Person {
     }
 
     fn presses(&self, key: impl Into<SharedString>) {
-        let text = key.into();
-        self.screen.app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        self.screen.app.window().dispatch_event(WindowEvent::KeyReleased { text });
+        self.strikes(key);
         self.looks();
     }
 
+    fn strikes(&self, key: impl Into<SharedString>) {
+        let text = key.into();
+        self.screen.app.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        self.screen.app.window().dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    /// Types faster than the window is drawn.
     fn types(&self, text: &str) {
         for letter in text.chars() {
-            self.presses(letter);
+            self.strikes(letter);
         }
+        self.looks();
     }
 
     fn clicks(&self, x: f32, y: f32) {
@@ -128,4 +135,52 @@ fn a_click_beside_the_answers_empties_the_search_box() {
     person.clicks(500.0, 120.0);
     person.types("x");
     assert_eq!(person.screen.app.get_typed(), "", "the cursor is not in the box any more");
+}
+
+#[test]
+fn a_typed_folder_fills_the_form_and_enter_saves_it() {
+    let person = Person::at(demo_overview());
+    person.presses(Key::Tab);
+    person.presses(Key::Tab);
+    person.presses(Key::Return);
+    person.types("/srv/shop");
+    assert_eq!(person.screen.app.get_form_folder(), "/srv/shop");
+    sleep(Duration::from_millis(320));
+    person.looks();
+    assert_eq!(person.asked_for(), [Request::Suggest("/srv/shop".into())], "asks once the typing pauses");
+
+    let draft = Draft {
+        name: "shop".into(),
+        dir: "/srv/shop".into(),
+        command: "npm start".into(),
+        port: Some(port(4000)),
+        auto_sleep_minutes: None,
+    };
+    person.hears(Event::Suggested(
+        "/srv/shop".into(),
+        Suggestion { draft: draft.clone(), other_commands: Vec::new() },
+    ));
+    assert_eq!(person.screen.app.get_form_name(), "shop");
+    person.presses(Key::Return);
+    let task = Task::Add(draft);
+    assert_eq!(person.asked_for(), [Request::Do(task.clone())]);
+    person.hears(Event::Ended(task, Outcome::Done(None)));
+    assert!(!person.screen.app.get_form().open);
+}
+
+#[test]
+fn tab_goes_around_inside_the_form() {
+    let person = Person::at(demo_overview());
+    person.screen.app.invoke_add_folder();
+    person.looks();
+    // Choose, the name, the command, the port, the choice for sleeping, Cancel, Save, and the folder again.
+    for _ in 0..8 {
+        person.presses(Key::Tab);
+    }
+    person.types("~");
+    assert_eq!(person.screen.app.get_form_folder(), "~");
+    person.presses(Key::Backtab);
+    person.presses(Key::Return);
+    let task = Task::Add(Draft { dir: HOME.into(), ..Draft::default() });
+    assert_eq!(person.asked_for().last(), Some(&Request::Do(task)));
 }

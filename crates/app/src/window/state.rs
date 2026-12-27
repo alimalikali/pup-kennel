@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use kennel_core::{Mood, Overview, ProcessKey, ProjectId, Stray, store::Settings, traits::Stop};
 
-use super::search::SearchBox;
+use super::{form::Form, search::SearchBox};
 use crate::{
     messages::{Event, Outcome, Pace, Request, Task},
     present::{
@@ -14,7 +14,7 @@ use crate::{
         readings::{History, readings},
         search::{Does, answers},
     },
-    ui::{self, Action, Entry, Found, MemoryPart, PortItem, Reading},
+    ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, PortItem, Reading},
 };
 
 /// What the window should do after something happened.
@@ -44,6 +44,11 @@ pub struct View {
     pub typed: String,
     pub answers: Vec<Found>,
     pub selected_answer: usize,
+    pub form: FormView,
+    /// The texts in the form, which people change themselves.
+    pub form_texts: [String; 4],
+    pub form_commands: Vec<String>,
+    pub sleep_choices: Vec<String>,
 }
 
 /// What the window knows.
@@ -58,6 +63,7 @@ pub struct State {
     running: Vec<Task>,
     settings: Settings,
     search: SearchBox,
+    form: Option<Form>,
     /// What the worker was told last.
     pace: Option<Pace>,
 }
@@ -85,7 +91,14 @@ impl State {
                     self.running.push(task);
                 }
             }
-            Event::Ended(task, outcome) => self.ended(&task, outcome),
+            Event::Ended(task, outcome) => self.ended(&task, &outcome),
+            Event::Suggested(dir, suggestion) => {
+                if let Some(form) = &mut self.form {
+                    form.suggested(&dir, suggestion);
+                }
+            }
+            Event::Picked(Some(dir)) => effects = self.with_form(|form| form.picked(dir)),
+            Event::NoFolderDialog => effects = self.with_form(Form::has_no_dialog),
             Event::Settings(settings) => self.settings = settings,
             Event::Show => effects.push(Effect::ComeForward),
             _ => {}
@@ -110,12 +123,33 @@ impl State {
 
     /// Somebody pressed Esc: close what is open, one thing at a time.
     pub fn escape(&mut self) -> Vec<Effect> {
-        self.look_for("")
+        if self.form.is_some() { self.close_form() } else { self.look_for("") }
     }
 
-    fn ended(&mut self, task: &Task, _outcome: Outcome) {
+    /// Somebody wants to add a folder.
+    pub fn add_folder(&mut self) -> Vec<Effect> {
+        self.form = Some(Form::empty(&self.home));
+        Vec::new()
+    }
+
+    pub fn close_form(&mut self) -> Vec<Effect> {
+        self.form = None;
+        Vec::new()
+    }
+
+    /// Somebody did something in the form.
+    pub fn with_form(&mut self, change: impl FnOnce(&mut Form) -> Vec<Effect>) -> Vec<Effect> {
+        self.form.as_mut().map_or_else(Vec::new, change)
+    }
+
+    fn ended(&mut self, task: &Task, outcome: &Outcome) {
         if let Some(place) = self.running.iter().position(|other| other == task) {
             self.running.remove(place);
+        }
+        if let Some(form) = self.form.as_mut().filter(|form| form.is_waiting_for(task))
+            && form.ended(task, outcome)
+        {
+            self.form = None;
         }
     }
 
@@ -138,15 +172,31 @@ impl State {
                 let dir = self.view_of(&id).map(|view| view.project.dir.clone());
                 dir.map(|dir| Effect::Ask(Request::OpenFolder(dir))).into_iter().collect()
             }
-            Action::OpenLog | Action::Edit | Action::Save => Vec::new(),
+            Action::Edit => {
+                let Some(view) = self.view_of(&id) else { return Vec::new() };
+                let mut form = Form::for_project(&view.project, view.since.is_some(), &self.home);
+                let effects = form.look_into_folder();
+                self.form = Some(form);
+                effects
+            }
+            Action::OpenLog | Action::Save => Vec::new(),
         }
     }
 
     /// Somebody pressed a button of a dev server outside Kennel.
     pub fn act_on_server(&mut self, key: &str, action: Action) -> Vec<Effect> {
-        let Some(key) = self.stray(key).map(|stray| stray.key) else { return Vec::new() };
+        let Some(stray) = self.stray(key) else { return Vec::new() };
         match action {
-            Action::Stop => self.begin(Task::StopStrays(vec![key])),
+            Action::Stop => {
+                let key = stray.key;
+                self.begin(Task::StopStrays(vec![key]))
+            }
+            Action::Save => {
+                let mut form = Form::for_server(stray, &self.home);
+                let effects = form.look_into_folder();
+                self.form = Some(form);
+                effects
+            }
             _ => Vec::new(),
         }
     }
@@ -280,6 +330,11 @@ impl State {
             typed: self.search.typed().to_owned(),
             answers: self.search.found(),
             selected_answer: self.search.selected(),
+            form: self.form.as_ref().map(Form::view).unwrap_or_default(),
+            form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
+                .map(|field| self.form.as_ref().map_or("", |form| form.text(field)).to_owned()),
+            form_commands: self.form.as_ref().map(Form::commands).unwrap_or_default(),
+            sleep_choices: self.form.as_ref().map(Form::sleep_choices).unwrap_or_default(),
         }
     }
 }
@@ -381,6 +436,36 @@ mod tests {
         state.look_for("ledg");
         assert_eq!(state.act_on_answer(0, Action::Sleep), ask(Task::Sleep(id("ledgerly"))));
         assert_eq!(state.view().typed, "");
+    }
+
+    #[test]
+    fn the_form_closes_when_the_project_is_saved() {
+        let mut state = state();
+        state.add_folder();
+        state.hear(Event::Picked(Some("/srv/shop".into())));
+        let effects = state.with_form(Form::save);
+        let [Effect::Ask(Request::Do(task))] = &effects[..] else { panic!("{effects:?}") };
+        let failed = Outcome::Failed { message: "No".into(), last_lines: Vec::new(), offer: None };
+        state.hear(Event::Ended(task.clone(), failed));
+        assert_eq!(state.view().form.problem, "No");
+        state.with_form(Form::save);
+        state.hear(Event::Ended(task.clone(), Outcome::Done(None)));
+        assert!(!state.view().form.open);
+    }
+
+    #[test]
+    fn edits_a_project_and_saves_a_dev_server_in_the_same_form() {
+        let mut state = state();
+        let dir = demo_overview().projects[0].project.dir.clone();
+        assert_eq!(state.act_on_project("ledgerly", Action::Edit), [Effect::Ask(Request::Suggest(dir))]);
+        assert_eq!(state.view().form.title, "Edit Ledgerly");
+        state.escape();
+        assert!(!state.view().form.open);
+
+        let stray = demo_overview().strays[1].clone();
+        let effects = state.act_on_server(&entries::stray_key(stray.key), Action::Save);
+        assert_eq!(effects, [Effect::Ask(Request::Suggest(stray.dir))]);
+        assert_eq!(state.view().form_texts[1], "IntentLedger");
     }
 
     #[test]

@@ -1,7 +1,7 @@
-import { Theme } from "theme.slint";
+import { Reveal, Theme } from "theme.slint";
 
 // A slim bar that shows where the page is and can be dragged.
-export component ScrollBar inherits Rectangle {
+component ScrollBar inherits Rectangle {
     in property <length> visible-height;
     in property <length> content-height;
     // 0 at the top, negative further down.
@@ -41,5 +41,40 @@ export component ScrollBar inherits Rectangle {
 
     function scroll-to-mouse() {
         root.content-y = -root.beyond * clamp((touch.mouse-y - root.grabbed-at - 4px) / root.track, 0, 1);
+    }
+}
+
+// Scrolls what is in it, and goes along with the keyboard focus.
+export component ScrollPage inherits Rectangle {
+    // Something else lies over it and has the focus.
+    in property <bool> is-covered;
+
+    public function scroll-to-end() {
+        area.content-y = min(0px, area.height - area.content-height);
+    }
+
+    area := Flickable {
+        mouse-drag-pan-enabled: false;
+        @children
+    }
+
+    ScrollBar {
+        x: root.width - self.width;
+        height: root.height;
+        visible-height: area.height;
+        content-height: area.content-height;
+        content-y <=> area.content-y;
+    }
+
+    property <int> revealed: Reveal.count;
+    changed revealed => {
+        if (!root.is-covered) {
+            let top = Reveal.y - root.absolute-position.y;
+            if (top < 12px) {
+                area.content-y = min(0px, area.content-y + 12px - top);
+            } else if (top + Reveal.height > root.height - 12px) {
+                area.content-y -= top + Reveal.height - root.height + 12px;
+            }
+        }
     }
 }

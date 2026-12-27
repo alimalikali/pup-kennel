@@ -45,6 +45,37 @@ export struct Found {
     project: Entry,
 }
 
+// A line of the form.
+export enum Field { folder, name, command, port }
+
+// The form that adds or changes a project, without the texts somebody types.
+export struct FormView {
+    open: bool,
+    title: string,
+    // What the dog tag shows.
+    tag: string,
+    // Below the folder.
+    folder-note: string,
+    // What is wrong, next to the line it is about.
+    folder-problem: string,
+    name-problem: string,
+    command-problem: string,
+    port-problem: string,
+    // What is wrong with the whole.
+    problem: string,
+    // Which choice is taken, and why there is no choice.
+    sleep: int,
+    no-sleep: string,
+    // Beside the buttons.
+    note: string,
+    can-remove: bool,
+    asks-to-remove: bool,
+    busy: bool,
+    // Where the cursor belongs. It goes there whenever the number changes.
+    cursor: Field,
+    cursor-moves: int,
+}
+
 // A number about the laptop.
 export struct Reading {
     name: string,

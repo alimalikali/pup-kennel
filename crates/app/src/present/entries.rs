@@ -7,7 +7,6 @@ use kennel_core::{
     words::{ago, bytes, duration, exit_reason, one_line, percent},
 };
 
-use super::command;
 use crate::{
     messages::Task,
     ui::{Entry, Metal, Tone},
@@ -41,7 +40,7 @@ pub fn folder(path: &Path, home: &Path) -> String {
 fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -> Entry {
     let project = &view.project;
     let port = view.ports.first().copied().or(project.port);
-    let command = command(&project.command);
+    let command = one_line(&project.command);
     let with_command = |lead: &str| (lead.to_owned(), format!(", {command}"));
 
     let (metal, tone, (lead, rest)) = match &view.state {
@@ -113,7 +112,7 @@ fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -
 
 /// One dev server outside Kennel.
 pub fn dev_server(stray: &Stray, running: &[Task], now: SystemTime) -> Entry {
-    let command = command(&stray.command);
+    let command = one_line(&stray.command);
     let (lead, rest) = match &stray.origin {
         Origin::Unknown if stray.left_running => {
             ("Its terminal is gone".to_owned(), running_since(stray.since, now))

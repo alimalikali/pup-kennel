@@ -1,0 +1,437 @@
+import { Field, FormView, Metal } from "data.slint";
+import { LineInput } from "input.slint";
+import { FocusRing, Heading, PushButton, Tag, Weight } from "parts.slint";
+import { ScrollPage } from "scroll.slint";
+import { Reveal, Theme } from "theme.slint";
+
+// A line to fill in: its name above it, and what is wrong with it below.
+component FormLine inherits VerticalLayout {
+    in property <string> label;
+    in property <string> note;
+    in property <string> placeholder;
+    in property <string> problem;
+    in property <string> hint;
+    in property <length> input-width: 10000px;
+    in-out property <string> text <=> input.text;
+    callback edited(text: string);
+    callback save;
+
+    public function take-focus() {
+        input.take-focus();
+    }
+
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 7px;
+        alignment: start;
+        Text { text: root.label; color: Theme.chalk; font-size: 15px; font-weight: 500; accessible-role: none; }
+        Text { text: root.note; color: Theme.mist; font-size: 15px; accessible-role: none; }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        frame := Rectangle {
+            horizontal-stretch: 1;
+            max-width: root.input-width;
+            height: 40px;
+            border-radius: 7px;
+            border-width: input.has-focus ? 2px : 1px;
+            border-color: input.has-focus ? Theme.mist.with-alpha(70%)
+                : root.problem != "" ? Theme.coral
+                : Theme.line;
+            background: Theme.well;
+
+            accessible-role: text-input;
+            accessible-label: root.label;
+            accessible-description: root.problem != "" ? root.problem : root.hint;
+            accessible-placeholder-text: root.placeholder;
+            accessible-value: root.text;
+            accessible-action-set-value(text) => { root.edited(text); }
+
+            TouchArea {
+                mouse-cursor: MouseCursor.text;
+                clicked => { input.take-focus(); }
+            }
+
+            input := LineInput {
+                x: 12px;
+                width: parent.width - 24px;
+                placeholder: root.placeholder;
+                changed has-focus => {
+                    if (self.has-focus) {
+                        Reveal.show(frame.absolute-position.y, frame.height);
+                    }
+                }
+                edited(text) => { root.edited(text); }
+                pressed(event) => {
+                    if (event.text == Key.Return) {
+                        if (!event.repeat) {
+                            root.save();
+                        }
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+        }
+
+        @children
+    }
+
+    if root.problem != "" || root.hint != "": Text {
+        text: root.problem != "" ? root.problem : root.hint;
+        color: root.problem != "" ? Theme.coral : Theme.mist;
+        font-size: 15px;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}
+
+// One of a few choices. The arrow keys move from one to the next.
+component Choice inherits Rectangle {
+    in property <string> label;
+    in property <[string]> choices;
+    in property <int> chosen;
+    callback choose(index: int);
+
+    height: 38px;
+    width: options.preferred-width;
+    border-radius: 7px;
+    background: Theme.well;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+
+    options := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for choice[index] in root.choices: Rectangle {
+            width: name.preferred-width + 28px;
+            border-radius: 5px;
+            background: index == root.chosen ? Theme.rim
+                : touch.has-hover ? Theme.board
+                : Theme.board.with-alpha(0);
+            animate background { duration: Theme.quick; }
+            accessible-role: radio-button;
+            accessible-label: choice;
+            accessible-checkable: true;
+            accessible-checked: index == root.chosen;
+            accessible-action-default => { root.choose(index); }
+
+            name := Text {
+                text: choice;
+                color: index == root.chosen ? Theme.chalk : Theme.mist;
+                font-size: 15px;
+                font-weight: 500;
+                accessible-role: none;
+            }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.choose(index); }
+            }
+        }
+    }
+
+    scope := FocusScope {
+        focus-on-click: false;
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.show(root.absolute-position.y, root.height);
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow) {
+                root.choose(min(root.chosen + 1, root.choices.length - 1));
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow) {
+                root.choose(max(root.chosen - 1, 0));
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if scope.has-focus: FocusRing { }
+}
+
+// Adds a project or changes one. It lies over the page.
+export component ProjectForm inherits Rectangle {
+    in property <FormView> view;
+    in-out property <string> folder <=> folder-line.text;
+    in-out property <string> name <=> name-line.text;
+    in-out property <string> command <=> command-line.text;
+    in-out property <string> port <=> port-line.text;
+    in property <[string]> commands;
+    in property <[string]> sleep-choices;
+    callback edited(field: Field, text: string);
+    callback look-into-folder;
+    callback choose-folder;
+    callback choose-sleep(index: int);
+    callback save;
+    callback cancel;
+    callback remove;
+    callback keep;
+
+    background: Theme.veil;
+    accessible-role: form;
+    accessible-label: root.view.title;
+
+    function place-cursor() {
+        if (root.view.cursor == Field.folder) {
+            folder-line.take-focus();
+        } else if (root.view.cursor == Field.name) {
+            name-line.take-focus();
+        } else if (root.view.cursor == Field.command) {
+            command-line.take-focus();
+        } else {
+            port-line.take-focus();
+        }
+    }
+    init => { root.place-cursor(); }
+    property <int> cursor-moves: root.view.cursor-moves;
+    changed cursor-moves => { root.place-cursor(); }
+
+    property <bool> can-go-on: !root.view.busy && !root.view.asks-to-remove;
+
+    // The page below doesn't scroll or react.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    // Looks into the folder once the typing pauses.
+    pause := Timer {
+        interval: 300ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.look-into-folder();
+        }
+    }
+
+    // Tab goes around inside the form.
+    FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                save-button.take-focus();
+            }
+        }
+    }
+
+    Rectangle {
+        width: 600px;
+        height: min(lines.preferred-height + foot.height, root.height - 40px);
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.rim;
+        background: Theme.field;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: Theme.shadow;
+
+        ScrollPage {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - foot.height - 1px;
+
+            lines := VerticalLayout {
+                padding: 25px;
+                padding-top: 23px;
+                padding-bottom: 20px;
+                spacing: 17px;
+
+                HorizontalLayout {
+                    spacing: 16px;
+                    Tag {
+                        port: root.view.tag;
+                        metal: root.view.tag == "–" ? Metal.off : Metal.project;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.view.title;
+                        color: Theme.chalk;
+                        font-size: 22px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                folder-line := FormLine {
+                    label: "Folder";
+                    placeholder: "~/Dev/my-project";
+                    problem: root.view.folder-problem;
+                    hint: root.view.folder-note;
+                    edited(text) => {
+                        root.edited(Field.folder, text);
+                        pause.start();
+                        pause.restart();
+                    }
+                    save => { root.save(); }
+                    PushButton { text: "Choose…"; height: 40px; clicked => { root.choose-folder(); } }
+                }
+
+                name-line := FormLine {
+                    label: "Name";
+                    problem: root.view.name-problem;
+                    edited(text) => { root.edited(Field.name, text); }
+                    save => { root.save(); }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    command-line := FormLine {
+                        label: "Command";
+                        note: "that starts it";
+                        placeholder: "npm run dev";
+                        problem: root.view.command-problem;
+                        edited(text) => { root.edited(Field.command, text); }
+                        save => { root.save(); }
+                    }
+                    if root.commands.length > 0: FlexboxLayout {
+                        spacing: 6px;
+                        for command in root.commands: PushButton {
+                            text: command;
+                            height: 28px;
+                            side: 10px;
+                            text-size: 14px;
+                            longest: 260px;
+                            clicked => { root.edited(Field.command, command); }
+                        }
+                    }
+                }
+
+                port-line := FormLine {
+                    label: "Port";
+                    note: "if it has one";
+                    placeholder: "3000";
+                    input-width: 120px;
+                    problem: root.view.port-problem;
+                    edited(text) => { root.edited(Field.port, text); }
+                    save => { root.save(); }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text { text: "Sleep when nobody visits"; color: Theme.chalk; font-size: 15px; font-weight: 500; }
+                    if root.view.no-sleep == "": HorizontalLayout {
+                        alignment: start;
+                        Choice {
+                            label: "Sleep when nobody visits";
+                            choices: root.sleep-choices;
+                            chosen: root.view.sleep;
+                            choose(index) => { root.choose-sleep(index); }
+                        }
+                    }
+                    if root.view.no-sleep != "": Text {
+                        text: root.view.no-sleep;
+                        color: Theme.mist;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.view.problem != "": Text {
+                    text: root.view.problem;
+                    color: Theme.coral;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        foot := Rectangle {
+            y: parent.height - self.height;
+            height: 71px;
+
+            Rectangle { y: 0; x: 26px; width: parent.width - 52px; height: 1px; background: Theme.line; }
+
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                padding-top: 19px;
+                padding-bottom: 18px;
+                spacing: 8px;
+
+                // Its text begins at the margin, and its background appears around that.
+                if root.view.can-remove: Rectangle {
+                    width: remove-button.width - remove-button.side;
+                    remove-button := PushButton {
+                        x: -self.side;
+                        text: "Remove project";
+                        weight: Weight.quiet-end;
+                        enabled: root.can-go-on;
+                        clicked => { root.remove(); }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.view.note;
+                    color: Theme.mist;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                PushButton { text: "Cancel"; enabled: !root.view.asks-to-remove; clicked => { root.cancel(); } }
+                save-button := PushButton {
+                    text: "Save project";
+                    weight: Weight.main;
+                    enabled: root.can-go-on;
+                    clicked => { root.save(); }
+                }
+            }
+
+            // The question takes the place of the other buttons.
+            if root.view.asks-to-remove: Rectangle {
+                y: 1px;
+                x: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-radius: 11px;
+                background: Theme.field;
+                init => { keep-button.take-focus(); }
+
+                HorizontalLayout {
+                    padding-left: 25px;
+                    padding-right: 25px;
+                    padding-top: 18px;
+                    padding-bottom: 17px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Remove it from Kennel? The files stay.";
+                        color: Theme.chalk;
+                        font-size: 15px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    PushButton {
+                        text: "Remove project";
+                        weight: Weight.end;
+                        enabled: !root.view.busy;
+                        clicked => { root.remove(); }
+                    }
+                    keep-button := PushButton {
+                        text: "Keep it";
+                        clicked => {
+                            root.place-cursor();
+                            root.keep();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                folder-line.take-focus();
+            }
+        }
+    }
+}

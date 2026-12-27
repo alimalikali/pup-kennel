@@ -90,7 +90,7 @@ pub fn failure(id: &ProjectId) -> Outcome {
 }
 
 /// What a folder says about itself.
-fn suggestion(dir: &Path) -> Suggestion {
+pub fn suggestion(dir: &Path) -> Suggestion {
     let folder = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let in_containers = folder.contains("shop");
     let draft = Draft {

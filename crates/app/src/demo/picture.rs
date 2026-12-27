@@ -18,8 +18,11 @@ use slint::{
     },
 };
 
-use super::laptop::{Data, Laptop};
-use crate::{messages::Event, window::Screen};
+use super::{
+    laptop::{Data, Laptop},
+    worker::suggestion,
+};
+use crate::{messages::Event, ui::Action, window::Screen};
 
 /// What to draw, from the arguments.
 #[derive(Debug, Default)]
@@ -112,6 +115,18 @@ fn show(screen: &Screen, thing: &str) -> Result<(), String> {
     let (name, value) = thing.split_once(':').unwrap_or((thing, ""));
     match name {
         "bottom" => screen.app.invoke_scroll_to_end(),
+        "form" => {
+            screen.app.invoke_add_folder();
+            let dir = Path::new(HOME).join("Dev/recipe-box");
+            screen.hear(Event::Picked(Some(dir.clone())));
+            screen.hear(Event::Suggested(dir.clone(), suggestion(&dir)));
+            screen.draw();
+        }
+        "edit" => screen.app.invoke_act_on_project("ledgerly".into(), Action::Edit),
+        "remove" => {
+            screen.app.invoke_act_on_project("ledgerly".into(), Action::Edit);
+            screen.app.invoke_remove_project();
+        }
         "search" => {
             screen.app.invoke_focus_search();
             screen.app.invoke_look_for(value.into());
