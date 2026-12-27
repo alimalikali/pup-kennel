@@ -2,7 +2,9 @@
 
 mod args;
 mod commands;
+mod doctor;
 mod exit;
+mod launch;
 mod output;
 mod watch;
 mod wiring;
@@ -18,7 +20,7 @@ use clap::Parser;
 
 use crate::{
     args::Args,
-    output::page::{Look, Page},
+    output::page::{Look, Page, write},
 };
 
 fn main() -> ExitCode {
@@ -27,23 +29,14 @@ fn main() -> ExitCode {
     let args = Args::parse();
     let mut page = Page::new(Look::of_stdout());
     let result = commands::run(args, program, &mut page);
-    let shown = print(page.text());
-    match result {
+    // What was done is said, also when the rest went wrong.
+    let written = write(page.text()).map(|_| ());
+    match result.and(written) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             // Nobody is left to tell when this fails, too.
             let _ = writeln!(io::stderr(), "{failure}");
             failure.exit.into()
         }
-        Ok(()) if shown.is_err() => ExitCode::FAILURE,
-        Ok(()) => ExitCode::SUCCESS,
-    }
-}
-
-/// Write everything in one go. Whoever reads only the beginning, as `head` does, has what they want.
-fn print(text: &str) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
-    match stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()) {
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        written => written,
     }
 }

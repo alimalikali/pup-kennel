@@ -37,11 +37,11 @@ struct Project {
 /// The answer to `kennel ports --json`.
 #[derive(Debug, Serialize)]
 pub struct Ports {
-    ports: Vec<Port>,
+    ports: Vec<Row>,
 }
 
 #[derive(Debug, Serialize)]
-struct Port {
+struct Row {
     port: u16,
     holder: String,
     kind: &'static str,
@@ -136,7 +136,7 @@ impl From<&Overview> for Projects {
 
 impl From<&Overview> for Ports {
     fn from(overview: &Overview) -> Self {
-        Self { ports: overview.ports.iter().map(port).collect() }
+        Self { ports: overview.ports.iter().map(row).collect() }
     }
 }
 
@@ -203,7 +203,7 @@ fn project(view: &ProjectView) -> Project {
     }
 }
 
-fn port(row: &PortRow) -> Port {
+fn row(row: &PortRow) -> Row {
     let (kind, project, stop_command) = match &row.holder.kind {
         HolderKind::Project(id) => ("project", Some(id.to_string()), None),
         HolderKind::Stray(_) => ("dev-server", None, None),
@@ -215,7 +215,7 @@ fn port(row: &PortRow) -> Port {
         Reach::Network => "network",
     };
     let (holder, label) = (row.holder.name.clone(), row.label.clone());
-    Port { port: row.port.get(), holder, kind, project, reach, label, stop_command }
+    Row { port: row.port.get(), holder, kind, project, reach, label, stop_command }
 }
 
 fn leftover(stray: &Stray) -> Leftover {

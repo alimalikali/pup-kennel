@@ -34,10 +34,14 @@ pub fn number(text: impl Into<String>, tone: Tone) -> Cell {
 pub struct Table {
     rows: Vec<Vec<Cell>>,
     /// Empty columns on the left.
-    pub indent: usize,
+    indent: usize,
 }
 
 impl Table {
+    pub fn indented(indent: usize) -> Self {
+        Self { rows: Vec::new(), indent }
+    }
+
     pub fn row(&mut self, cells: impl IntoIterator<Item = Cell>) {
         self.rows.push(cells.into_iter().collect());
     }

@@ -173,7 +173,8 @@ mod tests {
         let desk = Desk::new();
         desk.begin();
         let print = |numbers: std::ops::Range<u32>| {
-            desk.print(&numbers.map(|number| format!("line {number:050}\n")).collect::<String>());
+            let lines: Vec<String> = numbers.map(|number| format!("line {number:050}\n")).collect();
+            desk.print(&lines.concat());
         };
         let (mut follower, _) = desk.follow(0);
         print(0..200_000);
@@ -190,7 +191,7 @@ mod tests {
         seen.extend(follower.new_lines().unwrap());
         let wanted: Vec<String> = (0..200_200).map(|number| format!("line {number:050}")).collect();
         assert_eq!(seen.len(), wanted.len());
-        assert!(seen == wanted);
+        assert_eq!(seen.iter().zip(&wanted).find(|(seen, wanted)| seen != wanted), None);
     }
 
     #[test]

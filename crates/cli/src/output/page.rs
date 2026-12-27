@@ -2,10 +2,22 @@
 
 use std::{
     env,
-    io::{self, IsTerminal},
+    io::{self, ErrorKind, IsTerminal, Write},
 };
 
 use rustix::termios::tcgetwinsize;
+
+use crate::exit::{Exit, Failure};
+
+/// Write text in one go. `false` when nobody reads any more, as after `kennel ports | head -1`.
+pub fn write(text: &str) -> Result<bool, Failure> {
+    let mut stdout = io::stdout().lock();
+    match stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(Failure::new(Exit::Failed, format!("Could not write the answer: {error}"))),
+    }
+}
 
 /// What the place that shows the text can do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

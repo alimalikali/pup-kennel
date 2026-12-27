@@ -6,7 +6,7 @@ use std::{
 };
 
 use kennel_core::{
-    HolderKind, Project,
+    HolderKind, Port, Project,
     engine::{Kennel, Ready, StartError, StartOptions},
     words::{self, one_line},
 };
@@ -34,7 +34,7 @@ pub fn start(
     let _line = Waiting::for_start_of(&project);
     kennel.start(&project.id, options).map_err(|problem| not_started(problem, &project))?;
     if wait {
-        page.line(until_ready(&kennel, &project, begin)?);
+        until_ready(&kennel, &project, begin, page)?;
     } else {
         page.line(format!("Started {}", one_line(&project.name)));
     }
@@ -48,30 +48,37 @@ pub fn restart(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failur
     let begin = Instant::now();
     let _line = Waiting::for_start_of(&project);
     kennel.restart(&project.id).map_err(|problem| not_started(problem, &project))?;
-    page.line(until_ready(&kennel, &project, begin)?);
+    until_ready(&kennel, &project, begin, page)?;
     Ok(())
 }
 
-/// Wait until a started project listens, and say where.
-pub fn until_ready(kennel: &Kennel, project: &Project, begin: Instant) -> Result<String, Failure> {
+/// Wait until a started project listens, and say where. Returns its port, if it has one.
+pub fn until_ready(
+    kennel: &Kennel,
+    project: &Project,
+    begin: Instant,
+    page: &mut Page,
+) -> Result<Option<Port>, Failure> {
     let name = one_line(&project.name);
     let ready = kennel.wait_until_ready(&project.id, TIME_TO_LISTEN);
-    let ready = ready.map_err(|problem| not_started(problem, project))?;
-    let time = format!("{:.1} s", begin.elapsed().as_secs_f32());
-    match (ready, project.port) {
-        (Ready::On(port), Some(saved)) if port != saved => {
-            Ok(format!("{name} listens on port {port}, not on {saved}: http://localhost:{port} ({time})"))
+    match ready.map_err(|problem| not_started(problem, project))? {
+        Ready::On(port) => {
+            let other = project.port.filter(|saved| *saved != port);
+            let other = other.map(|saved| format!(", not on {saved}")).unwrap_or_default();
+            let time = begin.elapsed().as_secs_f32();
+            page.line(format!("{name} listens on port {port}{other}: http://localhost:{port} ({time:.1} s)"));
+            Ok(Some(port))
         }
-        (Ready::On(port), _) => {
-            Ok(format!("{name} listens on port {port}: http://localhost:{port} ({time})"))
+        Ready::WithoutPort => {
+            page.line(format!("{name} runs. It does not listen on a port"));
+            Ok(None)
         }
-        (Ready::WithoutPort, _) => Ok(format!("{name} runs")),
-        (Ready::StillStarting, _) => {
+        Ready::StillStarting => {
             let port = project.port.map_or_else(|| "a port".to_owned(), |port| format!("port {port}"));
             let waited = words::duration(TIME_TO_LISTEN);
             let problem = format!("{name} runs, but does not listen on {port} after {waited}");
-            Err(Failure::new(Exit::Failed, problem)
-                .with_next(format!("See what it prints: kennel logs {}", project.id)))
+            let next = format!("To see what it prints, run: kennel logs {}", project.id);
+            Err(Failure::new(Exit::Failed, problem).with_next(next))
         }
     }
 }
@@ -104,12 +111,12 @@ pub fn not_started(problem: StartError, project: &Project) -> Failure {
 }
 
 /// One line that says what a person waits for. It is gone when the wait is over.
-struct Waiting {
+pub struct Waiting {
     is_shown: bool,
 }
 
 impl Waiting {
-    fn for_start_of(project: &Project) -> Self {
+    pub fn for_start_of(project: &Project) -> Self {
         let is_shown = io::stderr().is_terminal();
         if is_shown {
             let what = match project.port {

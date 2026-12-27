@@ -20,17 +20,19 @@ use crate::exit::Failure;
 
 /// What the commands work with. Every part is made only when a command needs it.
 pub struct Parts {
+    /// This program.
+    pub program: PathBuf,
     pub paths: Paths,
     pub store: ProjectStore,
     pub supervisor: Arc<dyn Supervisor>,
 }
 
 impl Parts {
-    /// `program` is this program, which systemd starts to look after sleeping projects.
+    /// systemd starts `program`, too, to look after sleeping projects.
     pub fn new(program: PathBuf) -> Result<Self, Failure> {
         let paths = Paths::from_env()?;
-        let supervisor = Arc::new(SystemdSupervisor::new(&paths, program));
-        Ok(Self { store: ProjectStore::new(&paths.store), supervisor, paths })
+        let supervisor = Arc::new(SystemdSupervisor::new(&paths, program.clone()));
+        Ok(Self { program, store: ProjectStore::new(&paths.store), supervisor, paths })
     }
 
     pub fn kennel(&self) -> Result<Kennel, Failure> {
