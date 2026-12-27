@@ -1,6 +1,13 @@
 import { Metal } from "data.slint";
 import { Reveal, Theme } from "theme.slint";
 
+// A thin line between things. Rounded to whole pixels of the screen, so that all lines are equally thick at
+// scales like 1.25 and 1.5 too.
+export component Hairline inherits Rectangle {
+    height: round(1px / 1phx) * 1phx;
+    background: Theme.line;
+}
+
 // What pressing a button means.
 export enum Weight { plain, main, go, wake, end, quiet, quiet-end }
 

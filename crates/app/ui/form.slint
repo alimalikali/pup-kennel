@@ -1,6 +1,6 @@
 import { Field, FormView, Metal } from "data.slint";
 import { LineInput } from "input.slint";
-import { FocusRing, Heading, PushButton, Tag, Weight } from "parts.slint";
+import { FocusRing, Hairline, Heading, PushButton, Tag, Weight } from "parts.slint";
 import { ScrollPage } from "scroll.slint";
 import { Reveal, Theme } from "theme.slint";
 
@@ -347,7 +347,7 @@ export component ProjectForm inherits Rectangle {
             y: parent.height - self.height;
             height: 71px;
 
-            Rectangle { y: 0; x: 26px; width: parent.width - 52px; height: 1px; background: Theme.line; }
+            Hairline { y: 0; x: 26px; width: parent.width - 52px; }
 
             HorizontalLayout {
                 padding-left: 26px;

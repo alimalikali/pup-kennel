@@ -4,7 +4,7 @@ import { ProjectForm } from "form.slint";
 import { MemoryBar, Ports, Readings } from "page.slint";
 import { Notices } from "notices.slint";
 import { PanelIcon } from "panel.slint";
-import { Heading, PushButton, Switch, Weight } from "parts.slint";
+import { Hairline, Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine, OpenedPart } from "rows.slint";
 import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
@@ -173,7 +173,7 @@ export component AppWindow inherits Window {
                 }
                 if root.no-projects: Rectangle {
                     height: 57px;
-                    Rectangle { y: 0; height: 1px; background: Theme.line; }
+                    Hairline { y: 0; }
                     Text {
                         x: 0;
                         width: parent.width;
@@ -240,7 +240,7 @@ export component AppWindow inherits Window {
 
             VerticalLayout {
                 padding-top: 24px;
-                Rectangle { height: 1px; background: Theme.line; }
+                Hairline { }
                 HorizontalLayout {
                     padding-top: 12px;
                     Switch {

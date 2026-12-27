@@ -1,5 +1,5 @@
 import { Action, Entry, Opened, Tone } from "data.slint";
-import { FocusRing, PushButton, Tag, Weight } from "parts.slint";
+import { FocusRing, Hairline, PushButton, Tag, Weight } from "parts.slint";
 import { Return, Reveal, Theme } from "theme.slint";
 
 // One of the buttons of a project or a dev server.
@@ -88,11 +88,7 @@ export component EntryLine inherits Rectangle {
         animate background { duration: Theme.quick; }
     }
 
-    Rectangle {
-        y: 0;
-        height: 1px;
-        background: Theme.line;
-    }
+    Hairline { y: 0; }
 
     touch := TouchArea {
         enabled: root.opens;
