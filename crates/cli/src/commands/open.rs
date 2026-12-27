@@ -9,6 +9,7 @@ use std::{
 use kennel_core::{ProjectState, engine::StartOptions, words::one_line};
 
 use super::{
+    find,
     show::{Need, look},
     start::{Waiting, not_started, until_ready},
 };
@@ -22,7 +23,7 @@ use crate::{
 /// `kennel open <project>`
 pub fn project(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failure> {
     let kennel = parts.kennel()?;
-    let project = kennel.find(typed)?;
+    let project = find(&kennel, typed)?;
     let begin = Instant::now();
     let mut projects = look(parts, Need::WhatRuns)?.projects.into_iter();
     let now = projects.find(|view| view.project.id == project.id);

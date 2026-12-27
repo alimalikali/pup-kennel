@@ -9,7 +9,7 @@ use super::{
     text,
 };
 
-const NO_PROJECTS: &str = "No projects yet. Go to the folder of one and type: kennel add";
+const NO_PROJECTS: &str = "No projects yet. Go to the folder of one and run: kennel add";
 
 /// `kennel` alone.
 pub fn everything(overview: &Overview, home: &Path, page: &mut Page) {
@@ -29,7 +29,7 @@ pub fn everything(overview: &Overview, home: &Path, page: &mut Page) {
     text::strays(strays.iter().copied(), overview.taken_at, true).write(page);
     if strays.iter().any(|stray| stray.left_running) {
         page.gap();
-        page.line_in("To stop what was left running, type: kennel leftovers --stop", Tone::Quiet);
+        page.line_in("To stop what was left running, run: kennel leftovers --stop", Tone::Quiet);
     }
 }
 
@@ -70,7 +70,7 @@ pub fn leftovers(overview: &Overview, page: &mut Page) {
     page.gap();
     let memory = bytes(leftovers.iter().map(|stray| stray.memory).sum());
     let (hold, them) = if leftovers.len() == 1 { ("It holds", "it") } else { ("They hold", "them all") };
-    page.line(format!("{hold} {memory}. To stop {them}, type: kennel leftovers --stop"));
+    page.line(format!("{hold} {memory}. To stop {them}, run: kennel leftovers --stop"));
 }
 
 #[cfg(test)]
@@ -105,7 +105,7 @@ Outside Kennel
 debate-lab    left running  port 3001  processor 4%  612 MB  started by Claude Code 3 h ago, npm run dev
 IntentLedger  left running  port 4000  processor 0%  148 MB  its terminal is gone, running for 1 day 3 h, npm start
 
-To stop what was left running, type: kennel leftovers --stop
+To stop what was left running, run: kennel leftovers --stop
 "
         );
     }
@@ -206,7 +206,7 @@ PayrollX server  off     port 8080          npm start
     fn shows_what_was_left_running() {
         let text = page(Look::default(), leftovers);
         assert!(
-            text.ends_with("\n\nThey hold 760 MB. To stop them all, type: kennel leftovers --stop\n"),
+            text.ends_with("\n\nThey hold 760 MB. To stop them all, run: kennel leftovers --stop\n"),
             "{text}"
         );
         assert_eq!(text.lines().count(), 4);
@@ -223,7 +223,7 @@ PayrollX server  off     port 8080          npm start
         overview.projects.clear();
         let mut page = Page::default();
         list(&overview, Path::new(HOME), &mut page);
-        assert_eq!(page.text(), "No projects yet. Go to the folder of one and type: kennel add\n");
+        assert_eq!(page.text(), "No projects yet. Go to the folder of one and run: kennel add\n");
     }
 
     #[test]

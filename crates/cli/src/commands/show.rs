@@ -18,21 +18,25 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
 /// What a look has to find out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
-    /// What runs. One look is enough.
+    /// What runs now.
     WhatRuns,
-    /// How much everything uses the processor, too.
+    /// How projects ended, too. Only systemd knows that.
+    HowTheyEnded,
+    /// How much everything uses the processor, too. This takes a second look.
     ProcessorUse,
 }
 
-/// Look at the laptop, once or twice.
+/// Look at the laptop.
 pub fn look(parts: &Parts, need: Need) -> Result<Overview, Failure> {
     let mut monitor = parts.monitor()?;
-    // The first look leaves out why projects ended, unless somebody asks for it.
-    monitor.expect_failure();
+    if need == Need::HowTheyEnded {
+        monitor.expect_failure();
+    }
     let overview = monitor.look()?;
-    if need == Need::WhatRuns {
+    if need != Need::ProcessorUse {
         return Ok(overview);
     }
+    // A second look also learns how projects ended.
     thread::sleep(BETWEEN_LOOKS);
     Ok(monitor.look()?)
 }
@@ -48,7 +52,7 @@ pub fn list(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failur
     if format.json {
         return print(&json::Projects::from(&look(parts, Need::ProcessorUse)?), page);
     }
-    pages::list(&look(parts, Need::WhatRuns)?, &parts.paths.home, page);
+    pages::list(&look(parts, Need::HowTheyEnded)?, &parts.paths.home, page);
     Ok(())
 }
 

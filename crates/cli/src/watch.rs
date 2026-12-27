@@ -34,7 +34,7 @@ pub fn watch(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
         Ok(watcher) => Ok(watcher.run(&stop)?),
         Err(problem) => {
             // Nobody would notice the visitors of a project that sleeps now.
-            let woken = wake_all(parts, page);
+            let woken = wake_all(&parts.supervisor, page);
             Failure::all([Some(problem), woken.err()].into_iter().flatten().collect())
         }
     }

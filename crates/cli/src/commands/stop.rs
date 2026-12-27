@@ -7,7 +7,10 @@ use kennel_core::{
     words::one_line,
 };
 
-use super::show::{Need, look};
+use super::{
+    find,
+    show::{Need, look},
+};
 use crate::{
     exit::{Exit, Failure},
     output::{page::Page, text},
@@ -19,11 +22,13 @@ pub fn stop(parts: &Parts, targets: &[String], now: bool, yes: bool, page: &mut 
     let kennel = parts.kennel()?;
     let how = if now { Stop::Now } else { Stop::Gently };
     let mut problems = Vec::new();
+    let mut freed = Vec::new();
     for target in targets {
         // A number is always a port, also when it can't be one, such as 70000.
         let digits = target.trim().trim_start_matches(':');
         let is_port = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
-        let stopped = if is_port { close(&kennel, target, how, yes) } else { end(&kennel, target, how) };
+        let stopped =
+            if is_port { close(&kennel, target, how, yes, &mut freed) } else { end(&kennel, target, how) };
         match stopped {
             Ok(said) => page.line(said),
             Err(problem) => problems.push(problem),
@@ -51,16 +56,29 @@ pub fn leftovers(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
 }
 
 fn end(kennel: &Kennel, typed: &str, how: Stop) -> Result<String, Failure> {
-    let project = kennel.find(typed)?;
+    let project = find(kennel, typed)?;
     kennel.stop(&project.id, how)?;
     Ok(format!("Stopped {}", one_line(&project.name)))
 }
 
-fn close(kennel: &Kennel, typed: &str, how: Stop, yes: bool) -> Result<String, Failure> {
+/// `freed` are the ports that this command closed already. One server often holds several of them.
+fn close(
+    kennel: &Kennel,
+    typed: &str,
+    how: Stop,
+    yes: bool,
+    freed: &mut Vec<Port>,
+) -> Result<String, Failure> {
     let port: Port = typed.parse().map_err(|problem| Failure::new(Exit::Usage, problem))?;
-    let closed = kennel.close_port_as(port, yes, how).map_err(|problem| not_closed(problem, yes))?;
-    let ports: Vec<Port> = [port].into_iter().chain(closed.also_closed).collect();
-    Ok(format!("Stopped {}. {}", one_line(&closed.holder.name), text::free(&ports)))
+    match kennel.close_port_as(port, yes, how) {
+        Err(CloseError::Free(_)) if freed.contains(&port) => Ok(text::free(&[port])),
+        Err(problem) => Err(not_closed(problem, yes)),
+        Ok(closed) => {
+            let ports: Vec<Port> = [port].into_iter().chain(closed.also_closed).collect();
+            freed.extend(&ports);
+            Ok(format!("Stopped {}. {}", one_line(&closed.holder.name), text::free(&ports)))
+        }
+    }
 }
 
 fn not_closed(problem: CloseError, yes: bool) -> Failure {

@@ -14,6 +14,7 @@ use kennel_core::{
     words::{duration, one_line},
 };
 
+use super::find;
 use crate::{
     args::Changes,
     exit::{Exit, Failure},
@@ -35,7 +36,7 @@ pub fn add(parts: &Parts, folder: Option<PathBuf>, changes: Changes, page: &mut 
     let project = parts.kennel()?.add(draft)?;
     page.line(format!("Saved {}", one_line(&project.name)));
     describe(&project, &parts.paths.home, page);
-    page.line(format!("To start it, type: kennel start {}", project.id));
+    page.line(format!("To start it, run: kennel start {}", project.id));
     Ok(())
 }
 
@@ -48,7 +49,7 @@ pub fn edit(
     page: &mut Page,
 ) -> Result<(), Failure> {
     let kennel = parts.kennel()?;
-    let project = kennel.find(typed)?;
+    let project = find(&kennel, typed)?;
     if folder.is_none() && changes == Changes::default() {
         let problem = "Say what to change: --name, --folder, --command, --port or --auto-sleep";
         return Err(Failure::new(Exit::Usage, problem));
@@ -70,7 +71,7 @@ pub fn edit(
 /// `kennel remove <project>`
 pub fn remove(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failure> {
     let kennel = parts.kennel()?;
-    let found = kennel.find(typed)?;
+    let found = find(&kennel, typed)?;
     // The beginning of a name is enough for everything else. Here, the same command given twice would
     // remove `Shop` first and `Shop API` afterwards.
     let typed = one_line(typed).to_lowercase();

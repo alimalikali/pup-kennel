@@ -9,6 +9,7 @@ use std::{
 use kennel_core::{Project, traits::SupervisorError, words::one_line};
 use kennel_runner::LogFollower;
 
+use super::find;
 use crate::{
     exit::Failure,
     output::page::{Page, write},
@@ -21,7 +22,7 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(200);
 /// `kennel logs <project>`
 pub fn logs(parts: &Parts, typed: &str, lines: usize, follow: bool, page: &mut Page) -> Result<(), Failure> {
     let kennel = parts.kennel()?;
-    let project = kennel.find(typed)?;
+    let project = find(&kennel, typed)?;
     if follow {
         return follow_log(parts, &project, lines);
     }

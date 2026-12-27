@@ -11,7 +11,10 @@ mod stop;
 
 use std::path::PathBuf;
 
-use kennel_core::engine::StartOptions;
+use kennel_core::{
+    Project,
+    engine::{FindError, Kennel, StartOptions},
+};
 
 use crate::{
     args::{Args, Command},
@@ -21,6 +24,16 @@ use crate::{
     watch::watch,
     wiring::Parts,
 };
+
+/// Find the project that somebody means, and say how to see them all when there is no such project.
+fn find(kennel: &Kennel, typed: &str) -> Result<Project, Failure> {
+    kennel.find(typed).map_err(|problem| match problem {
+        FindError::Unknown { suggestion: None, .. } => {
+            Failure::from(problem).with_next("To see your projects, run: kennel list")
+        }
+        _ => problem.into(),
+    })
+}
 
 /// Do what was typed. What it says goes to `page`, also when it fails later on.
 pub fn run(args: Args, program: PathBuf, page: &mut Page) -> Result<(), Failure> {
@@ -43,7 +56,7 @@ pub fn run(args: Args, program: PathBuf, page: &mut Page) -> Result<(), Failure>
         Some(Command::Restart { project }) => start::restart(&parts, &project, page),
         Some(Command::Stop { targets, now, yes }) => stop::stop(&parts, &targets, now, yes, page),
         Some(Command::Wake { project: Some(project), .. }) => sleep::wake(&parts, &project, page),
-        Some(Command::Wake { .. }) => sleep::wake_all(&parts, page),
+        Some(Command::Wake { .. }) => sleep::wake_all(&parts.supervisor, page),
         Some(Command::Sleep { project }) => sleep::sleep(&parts, &project, page),
         Some(Command::Watch) => watch(&parts, page),
         Some(Command::Open { project }) => open::project(&parts, &project, page),

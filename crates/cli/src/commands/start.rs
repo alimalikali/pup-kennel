@@ -11,6 +11,7 @@ use kennel_core::{
     words::{self, one_line},
 };
 
+use super::find;
 use crate::{
     exit::{Exit, Failure},
     output::page::Page,
@@ -29,7 +30,7 @@ pub fn start(
     page: &mut Page,
 ) -> Result<(), Failure> {
     let kennel = parts.kennel()?;
-    let project = kennel.find(typed)?;
+    let project = find(&kennel, typed)?;
     let begin = Instant::now();
     let _line = Waiting::for_start_of(&project);
     kennel.start(&project.id, options).map_err(|problem| not_started(problem, &project))?;
@@ -44,7 +45,7 @@ pub fn start(
 /// `kennel restart <project>`
 pub fn restart(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failure> {
     let kennel = parts.kennel()?;
-    let project = kennel.find(typed)?;
+    let project = find(&kennel, typed)?;
     let begin = Instant::now();
     let _line = Waiting::for_start_of(&project);
     kennel.restart(&project.id).map_err(|problem| not_started(problem, &project))?;
@@ -97,6 +98,7 @@ pub fn not_started(problem: StartError, project: &Project) -> Failure {
                 project.id
             )),
         },
+        StartError::AlreadyRunning(_) => Some(format!("To open it, run: kennel open {}", project.id)),
         StartError::Ended { last_lines, .. } if last_lines.is_empty() => {
             Some("It printed nothing".to_owned())
         }
