@@ -15,7 +15,7 @@ const CLAUDE_WRAPPER: &str = "source /home/ali/.claude/shell-snapshots/snapshot-
 
 /// A laptop, what is saved on it, and the processes that no dev server may ever include.
 pub struct Laptop {
-    pub name: &'static str,
+    pub name: String,
     pub linux: FakeLinux,
     pub projects: Vec<Project>,
     pub untouchable: Vec<u32>,
@@ -23,8 +23,8 @@ pub struct Laptop {
 
 /// Every laptop in this file.
 pub fn all() -> Vec<Laptop> {
-    let laptop = |name, linux, untouchable: &[u32]| Laptop {
-        name,
+    let laptop = |name: &str, linux, untouchable: &[u32]| Laptop {
+        name: name.to_owned(),
         linux,
         projects: vec![project("Ledgerly", "npm run dev", 3000)],
         untouchable: [&[1, 900], untouchable].concat(),
@@ -46,6 +46,76 @@ pub fn all() -> Vec<Laptop> {
         ),
         laptop("a project of Kennel", run_by_kennel(), &[]),
     ]
+}
+
+/// Programs by the kernel's name and the command line, and whether a dev server may never include them.
+const PROGRAMS: [(&str, &[&str], bool); 26] = [
+    ("node", &["node", "server.js"], false),
+    ("node", &["/usr/bin/node", "/home/ali/Dev/ledgerly/node_modules/.bin/vite", "--port", "5173"], false),
+    ("node", &["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"], true),
+    ("next-server (v1", &["next-server (v15.1.0)"], false),
+    ("npm run dev", &["npm run dev --port 3000"], false),
+    ("npm exec", &["npm exec "], false),
+    ("sh", &["sh", "-c", "next dev"], false),
+    ("sh", &["/bin/sh", "-c", "cd api && npm start"], false),
+    ("sh", &["sh", "-c"], true),
+    ("bash", &["-bash"], true),
+    ("bash", &["bash", "-l", "start.sh"], false),
+    ("zsh", &[], true),
+    ("turbo", &["turbo", "run", "dev"], false),
+    ("make", &["make", "-j4", "dev"], false),
+    ("python3", &["python3", "-m", "uvicorn", "app:app"], false),
+    ("python3", &["python3", "-m"], false),
+    ("java", &["java", "-jar"], false),
+    ("api", &["./target/debug/api"], false),
+    ("chrome", &["chrome", "--type=renderer"], true),
+    ("chrome", &["chrome", "--headless=new"], false),
+    ("code", &["/usr/share/code/code"], true),
+    ("claude", &["claude"], true),
+    ("tmux: server", &["tmux"], true),
+    ("cinnamon", &["cinnamon", "--replace"], true),
+    ("", &["", " ", "\u{1b}[31mred\n", "\u{202e}"], false),
+    ("\u{1f436}\n", &["/opt/\u{1f436}\n/", "-", "--", "'"], false),
+];
+
+/// A laptop on which programs started each other by chance. The same number gives the same laptop.
+pub fn random(number: u64) -> Laptop {
+    let mut last = number;
+    let mut pick = |most: usize| {
+        last = last.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(last >> 33).unwrap() % most
+    };
+    let folders = ["/", "/home/ali", "/home/ali/Dev/shop", LEDGERLY, "/home/ali/Dev/ledgerly/api"];
+    let linux = FakeLinux::new();
+    let mut untouchable = vec![1, 900];
+    let mut pids = vec![1, 900];
+    for pid in 2000..2070 {
+        let (name, args, stands_alone) = PROGRAMS[pick(PROGRAMS.len())];
+        let parent = pids[pids.len() - 1 - pick(pids.len().min(12))];
+        let mut process = linux.process(pid, parent, name).args(args).cwd(folders[pick(folders.len())]);
+        if pick(8) == 0 {
+            process = process.uid(0);
+        }
+        if pick(8) == 0 {
+            process.uses(0, 0, 0.0);
+        }
+        if stands_alone {
+            untouchable.push(pid);
+        }
+        pids.push(pid);
+    }
+    for port in 3000..3020 {
+        linux.listen(pids[pick(pids.len())], port);
+    }
+    let mut state = linux.state();
+    let ended: Vec<u32> = (0..5).map(|_| 2000 + u32::try_from(pick(70)).unwrap()).collect();
+    state.snapshot.processes.retain(|process| !ended.contains(&process.key.pid));
+    let unreadable = 2000 + u32::try_from(pick(70)).unwrap();
+    state.details.retain(|key, _| !ended.contains(&key.pid) && key.pid != unreadable);
+    drop(state);
+    untouchable.retain(|&pid| pid != unreadable);
+    let projects = vec![project("Ledgerly", "npm run dev", 3000), project("Shop", "node server.js", 3001)];
+    Laptop { name: format!("random laptop {number}"), linux, projects, untouchable }
 }
 
 /// A terminal window (2000) with a shell in it (2001).

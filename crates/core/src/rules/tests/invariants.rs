@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
 use super::{laptops, look};
-use crate::HolderKind;
+use crate::{HolderKind, words};
 
 #[test]
 fn on_every_laptop_nothing_is_counted_twice_and_nobody_loses_a_window() {
-    for laptop in laptops::all() {
+    for laptop in laptops::all().into_iter().chain((0..500).map(laptops::random)) {
         let name = laptop.name;
         let overview = look(&laptop.linux, &laptop.projects);
         let mut seen = HashSet::new();
@@ -21,6 +21,7 @@ fn on_every_laptop_nothing_is_counted_twice_and_nobody_loses_a_window() {
         );
         for stray in &overview.strays {
             assert!(!stray.ports.is_empty() && stray.processes[0] == stray.key, "{name}: {stray:?}");
+            assert!(is_readable(&stray.name) && is_readable(&stray.command), "{name}: {stray:?}");
         }
         for row in &overview.ports {
             let is_known = match &row.holder.kind {
@@ -31,10 +32,18 @@ fn on_every_laptop_nothing_is_counted_twice_and_nobody_loses_a_window() {
                 HolderKind::Project(id) => state.units.iter().any(|unit| unit.project == *id),
                 HolderKind::System { .. } => true,
             };
-            assert!(is_known, "{name}: {row:?}");
+            assert!(is_known && is_readable(&row.holder.name), "{name}: {row:?}");
         }
-        assert!(!overview.headline.text.is_empty(), "{name}");
+        for group in &overview.groups {
+            assert!(is_readable(&group.name), "{name}: {group:?}");
+        }
+        assert!(is_readable(&overview.headline.text), "{name}");
     }
+}
+
+/// Whether a text has something to read, on one line, without signs that change what is around it.
+fn is_readable(text: &str) -> bool {
+    !text.trim().is_empty() && words::one_line(text) == text && text.chars().count() <= 300
 }
 
 #[test]
