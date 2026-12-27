@@ -7,7 +7,7 @@ use std::{
     ffi::CStr,
     io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use kennel_core::{ProjectId, Unit};
@@ -23,6 +23,24 @@ use crate::names;
 
 /// Enough for every file but the list of processes of a very large project, which grows it.
 const BUFFER: usize = 8 * 1024;
+
+/// Whether the processes of a project get processor time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    Awake,
+    /// The kernel has been told, but some process has not stopped or gone on yet.
+    Between,
+    Asleep,
+}
+
+/// Memory of a project, in bytes.
+#[derive(Clone, Copy, Debug)]
+pub struct Used {
+    /// Everything, also what Linux keeps of its files.
+    pub all: u64,
+    /// What exists nowhere else, so it needs a place in swap.
+    pub only_here: u64,
+}
 
 /// The folder that holds one cgroup folder per project.
 #[derive(Clone, Debug)]
@@ -44,7 +62,7 @@ impl Cgroups {
     }
 
     /// Where the projects' folders are.
-    pub fn slice(&self) -> &std::path::Path {
+    pub fn slice(&self) -> &Path {
         &self.slice
     }
 
@@ -61,12 +79,36 @@ impl Cgroups {
         Ok(units)
     }
 
-    /// Whether the kernel stopped every process of a project. `None` when the project has no folder.
-    pub fn is_asleep(&self, project: &ProjectId) -> io::Result<Option<bool>> {
+    /// Whether a project sleeps. `None` when it has no folder, so nothing of it runs.
+    pub fn rest(&self, project: &ProjectId) -> io::Result<Option<Rest>> {
         let Some(folder) = self.folder(&names::unit_of(project))? else { return Ok(None) };
         let mut buffer = Vec::with_capacity(BUFFER);
-        let events = read_file(folder.as_fd(), c"cgroup.events", &mut buffer)?;
-        Ok(events.map(|events| sum_of(events, &["frozen"]) == 1))
+        let told =
+            read_file(folder.as_fd(), c"cgroup.freeze", &mut buffer)?.map(|text| sum_of(text, &[]) == 1);
+        let stopped = read_file(folder.as_fd(), c"cgroup.events", &mut buffer)?
+            .map(|text| sum_of(text, &["frozen"]) == 1);
+        Ok(match (told, stopped) {
+            (Some(true), Some(true)) => Some(Rest::Asleep),
+            (Some(false), Some(false)) => Some(Rest::Awake),
+            (Some(_), Some(_)) => Some(Rest::Between),
+            _ => None,
+        })
+    }
+
+    /// How much memory a project uses. `None` when it does not run or this Linux does not count it.
+    pub fn memory(&self, project: &ProjectId) -> io::Result<Option<Used>> {
+        let Some(folder) = self.folder(&names::unit_of(project))? else { return Ok(None) };
+        let mut buffer = Vec::with_capacity(BUFFER);
+        let all = read_file(folder.as_fd(), c"memory.current", &mut buffer)?.map(|text| sum_of(text, &[]));
+        let only_here = read_file(folder.as_fd(), c"memory.stat", &mut buffer)?
+            .map(|text| sum_of(text, &["anon", "shmem"]));
+        Ok(all.zip(only_here).map(|(all, only_here)| Used { all, only_here }))
+    }
+
+    /// The file that takes requests to free a project's memory. `None` on Linux 5.18 and older.
+    pub fn open_reclaim(&self, project: &ProjectId) -> io::Result<Option<OwnedFd>> {
+        let path = self.slice.join(names::unit_of(project)).join("memory.reclaim");
+        Ok(unless_gone(openat(CWD, path, OFlags::WRONLY | OFlags::CLOEXEC, Mode::empty()))?)
     }
 
     /// The processes of a unit. Empty when it has none or does not exist.
@@ -174,7 +216,7 @@ fn sum_of(text: &str, keys: &[&str]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::fs;
 
     use super::*;
 
@@ -249,7 +291,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let nowhere = Cgroups::at(root.path().join("app-pupkennel.slice"));
         assert_eq!(nowhere.units().unwrap(), []);
-        assert_eq!(nowhere.is_asleep(&id("shop")).unwrap(), None);
+        assert_eq!(nowhere.rest(&id("shop")).unwrap(), None);
         assert_eq!(nowhere.pids("kennel-shop.service").unwrap(), [0; 0]);
     }
 
@@ -272,9 +314,13 @@ mod tests {
         fs::write(folder.join("cgroup.freeze"), "1\n").unwrap();
         let cgroups = Cgroups::at(root.path());
         assert!(cgroups.units().unwrap()[0].frozen);
-        assert_eq!(cgroups.is_asleep(&id("shop")).unwrap(), Some(false));
+        assert_eq!(cgroups.rest(&id("shop")).unwrap(), Some(Rest::Between));
         fs::write(folder.join("cgroup.events"), "populated 1\nfrozen 1\n").unwrap();
-        assert_eq!(cgroups.is_asleep(&id("shop")).unwrap(), Some(true));
+        assert_eq!(cgroups.rest(&id("shop")).unwrap(), Some(Rest::Asleep));
+        fs::write(folder.join("cgroup.freeze"), "0\n").unwrap();
+        assert_eq!(cgroups.rest(&id("shop")).unwrap(), Some(Rest::Between));
+        fs::write(folder.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
+        assert_eq!(cgroups.rest(&id("shop")).unwrap(), Some(Rest::Awake));
     }
 
     #[test]

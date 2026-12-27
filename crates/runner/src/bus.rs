@@ -1,0 +1,289 @@
+//! Talks to systemd's user manager over D-Bus.
+
+use std::{
+    collections::VecDeque,
+    fmt::{self, Display, Formatter},
+    future::poll_fn,
+    os::unix::net::UnixStream,
+    path::Path,
+    pin::Pin,
+    sync::{Arc, Condvar, Mutex, PoisonError},
+    thread,
+    time::Duration,
+};
+
+use futures_core::Stream;
+use serde::Serialize;
+use zbus::{
+    Connection, DBusError, DynamicType, MatchRule, Message, MessageStream, ObjectPath, OwnedObjectPath,
+    OwnedVariant, Variant, block_on, connection::Builder, fdo, message,
+};
+
+use crate::names;
+
+const SYSTEMD: &str = "org.freedesktop.systemd1";
+const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
+const MANAGER: &str = "org.freedesktop.systemd1.Manager";
+
+/// How long systemd may take to answer. It needs a few milliseconds, unless something is broken.
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// Settings of a unit, by their names in systemd.
+pub type Properties<'p> = Vec<(&'static str, Variant<'p>)>;
+
+/// Why something was not done.
+#[derive(Debug)]
+pub enum Refusal {
+    /// systemd does not know the unit, or it does not run.
+    NoUnit,
+    /// An older unit with the same name is still there.
+    Exists,
+    /// systemd still works on the unit. Asking again helps.
+    Busy,
+    /// systemd tried, and this is the result in its own word, such as `failed`.
+    Result(String),
+    /// Anything else, in systemd's own words.
+    Other(String),
+    /// It took too long.
+    TimedOut(Duration),
+    /// Nobody answers.
+    Unreachable(zbus::Error),
+}
+
+impl Display for Refusal {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoUnit => f.write_str("it does not run"),
+            Self::Exists => f.write_str("its last run has not ended yet"),
+            Self::Busy => f.write_str("it is busy with something else"),
+            Self::Result(result) => write!(f, "the result was \"{result}\""),
+            Self::Other(text) => f.write_str(text),
+            Self::TimedOut(limit) => write!(f, "there was no answer within {} seconds", limit.as_secs()),
+            Self::Unreachable(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl From<zbus::Error> for Refusal {
+    fn from(error: zbus::Error) -> Self {
+        match error {
+            zbus::Error::MethodError(name, text, _) => {
+                match name.as_str().strip_prefix("org.freedesktop.systemd1.") {
+                    Some("NoSuchUnit" | "UnitInactive") => Self::NoUnit,
+                    Some("UnitExists") => Self::Exists,
+                    Some("UnitBusy" | "FreezeCancelled") => Self::Busy,
+                    _ => Self::Other(text.unwrap_or_else(|| name.to_string())),
+                }
+            }
+            zbus::Error::FDO(error) => match *error {
+                fdo::Error::ServiceUnknown(_) | fdo::Error::NameHasNoOwner(_) | fdo::Error::NoReply(_) => {
+                    Self::Unreachable(zbus::Error::FDO(error))
+                }
+                // How older versions say that they are busy.
+                fdo::Error::Failed(text) if text.contains("still in progress") => Self::Busy,
+                other => Self::Other(other.description().unwrap_or(other.name().as_str()).to_owned()),
+            },
+            zbus::Error::InputOutput(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                Self::TimedOut(LIMIT)
+            }
+            other => Self::Unreachable(other),
+        }
+    }
+}
+
+/// A connection to systemd.
+#[derive(Debug)]
+pub struct Bus {
+    connection: Connection,
+    jobs: Arc<Jobs>,
+}
+
+impl Bus {
+    /// Connect. `runtime` is the runtime folder of the user's session.
+    pub fn connect(runtime: &Path) -> Result<Self, zbus::Error> {
+        let (connection, news) = block_on(async {
+            // The address in the environment comes second: a program that runs in a session of its own
+            // may have another bus there, on which nobody knows systemd.
+            let builder = match UnixStream::connect(runtime.join("bus")) {
+                Ok(stream) => Builder::unix_stream(stream),
+                Err(_) => Builder::session(),
+            };
+            let connection = builder.method_timeout(LIMIT).build().await?;
+            let finished = MatchRule::builder()
+                .msg_type(message::Type::Signal)
+                .sender(SYSTEMD)
+                .interface(MANAGER)
+                .member("JobRemoved")
+                .build()?;
+            let news = MessageStream::for_match_rule(finished, &connection, None).await?;
+            connection.call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), "Subscribe", &()).await?;
+            Ok::<_, zbus::Error>((connection, news))
+        })?;
+        let jobs = Arc::new(Jobs::default());
+        let listener = Arc::clone(&jobs);
+        thread::Builder::new().name("systemd-jobs".into()).spawn(move || listener.listen(news))?;
+        Ok(Self { connection, jobs })
+    }
+
+    /// Whether the connection is lost.
+    pub fn is_closed(&self) -> bool {
+        self.connection.is_closed()
+    }
+
+    /// Start a unit that exists only until it ends, and wait until its command runs.
+    pub fn start(&self, unit: &str, properties: &Properties<'_>) -> Result<(), Refusal> {
+        let others: Vec<(&str, Properties<'_>)> = Vec::new();
+        self.job("StartTransientUnit", &(unit, "fail", properties, others), LIMIT)
+    }
+
+    /// Stop a unit and wait until it has ended.
+    pub fn stop(&self, unit: &str, limit: Duration) -> Result<(), Refusal> {
+        self.job("StopUnit", &(unit, "replace"), limit)
+    }
+
+    /// Force every process of a unit to end.
+    pub fn kill(&self, unit: &str) -> Result<(), Refusal> {
+        self.manager("KillUnit", &(unit, "all", 9)).map(drop)
+    }
+
+    /// Forget that a unit failed. systemd keeps it until then, and its name can't be used again.
+    pub fn reset(&self, unit: &str) -> Result<(), Refusal> {
+        self.manager("ResetFailedUnit", &unit).map(drop)
+    }
+
+    /// Stop the processes of a unit where they are. Returns when all of them have stopped.
+    pub fn freeze(&self, unit: &str) -> Result<(), Refusal> {
+        self.manager("FreezeUnit", &unit).map(drop)
+    }
+
+    /// Let the processes of a frozen unit go on.
+    pub fn thaw(&self, unit: &str) -> Result<(), Refusal> {
+        self.manager("ThawUnit", &unit).map(drop)
+    }
+
+    /// The units that match and that ended badly.
+    pub fn failed(&self, pattern: &str) -> Result<Vec<String>, Refusal> {
+        type Unit =
+            (String, String, String, String, String, String, OwnedObjectPath, u32, String, OwnedObjectPath);
+        let answer = self.manager("ListUnitsByPatterns", &(vec!["failed"], vec![pattern]))?;
+        let units: Vec<Unit> = answer.body().deserialize()?;
+        Ok(units.into_iter().map(|unit| unit.0).collect())
+    }
+
+    /// A fact about a service.
+    pub fn service<T>(&self, unit: &str, property: &str) -> Result<T, Refusal>
+    where
+        T: TryFrom<OwnedVariant, Error = zbus::Error>,
+    {
+        let answer = self.manager("LoadUnit", &unit)?;
+        let path: OwnedObjectPath = answer.body().deserialize()?;
+        self.property(path.as_str(), "org.freedesktop.systemd1.Service", property)
+    }
+
+    /// systemd's version, such as `255.4-1ubuntu8`.
+    pub fn version(&self) -> Result<String, Refusal> {
+        self.property(MANAGER_PATH, MANAGER, "Version")
+    }
+
+    fn property<T>(&self, path: &str, interface: &str, property: &str) -> Result<T, Refusal>
+    where
+        T: TryFrom<OwnedVariant, Error = zbus::Error>,
+    {
+        let answer = self.ask(path, "org.freedesktop.DBus.Properties", "Get", &(interface, property))?;
+        let value: OwnedVariant = answer.body().deserialize()?;
+        Ok(value.try_into()?)
+    }
+
+    /// Ask for something that takes a while, and wait until it is done.
+    fn job(
+        &self,
+        member: &str,
+        arguments: &(impl Serialize + DynamicType),
+        limit: Duration,
+    ) -> Result<(), Refusal> {
+        let answer = self.manager(member, arguments)?;
+        let job: OwnedObjectPath = answer.body().deserialize()?;
+        match self.jobs.wait(&job, limit)?.as_str() {
+            "done" => Ok(()),
+            result => Err(Refusal::Result(result.to_owned())),
+        }
+    }
+
+    fn manager(&self, member: &str, arguments: &(impl Serialize + DynamicType)) -> Result<Message, Refusal> {
+        self.ask(MANAGER_PATH, MANAGER, member, arguments)
+    }
+
+    fn ask(
+        &self,
+        path: &str,
+        interface: &str,
+        member: &str,
+        arguments: &(impl Serialize + DynamicType),
+    ) -> Result<Message, Refusal> {
+        let answer = self.connection.call_method(Some(SYSTEMD), path, Some(interface), member, arguments);
+        Ok(block_on(answer)?)
+    }
+}
+
+/// The results of finished jobs. A job may be finished before the answer that names it is read, so they
+/// are written down for whoever asks next.
+#[derive(Debug, Default)]
+struct Jobs {
+    book: Mutex<Book>,
+    news: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Book {
+    results: VecDeque<(OwnedObjectPath, String)>,
+    closed: bool,
+}
+
+impl Jobs {
+    /// Results of jobs that others started are never asked for, so only the last ones are kept.
+    const KEPT: usize = 64;
+
+    /// Write results down until the connection is lost.
+    fn listen(&self, mut news: MessageStream) {
+        block_on(async {
+            while let Some(message) = poll_fn(|context| Pin::new(&mut news).poll_next(context)).await {
+                if let Ok(message) = message {
+                    self.write_down(&message);
+                }
+            }
+        });
+        self.book.lock().unwrap_or_else(PoisonError::into_inner).closed = true;
+        self.news.notify_all();
+    }
+
+    fn write_down(&self, message: &Message) {
+        let body = message.body();
+        let Ok((_, job, unit, result)) = body.deserialize::<(u32, ObjectPath<'_>, &str, &str)>() else {
+            return;
+        };
+        if unit != names::WATCHER && names::project_of(unit).is_none() {
+            return;
+        }
+        let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
+        if book.results.len() == Self::KEPT {
+            book.results.pop_front();
+        }
+        book.results.push_back((job.into(), result.to_owned()));
+        self.news.notify_all();
+    }
+
+    fn wait(&self, job: &OwnedObjectPath, limit: Duration) -> Result<String, Refusal> {
+        let place = |book: &Book| book.results.iter().position(|(path, _)| path == job);
+        let book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
+        let waiting = |book: &mut Book| !book.closed && place(book).is_none();
+        let (mut book, _) =
+            self.news.wait_timeout_while(book, limit, waiting).unwrap_or_else(PoisonError::into_inner);
+        match place(&book).and_then(|place| book.results.remove(place)) {
+            Some((_, result)) => Ok(result),
+            None if book.closed => {
+                Err(Refusal::Unreachable(zbus::Error::Failure("the connection was lost".into())))
+            }
+            None => Err(Refusal::TimedOut(limit)),
+        }
+    }
+}

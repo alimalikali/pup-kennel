@@ -1,6 +1,11 @@
 //! Which shell runs the commands.
 
-use std::path::{Path, PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+use rustix::process::getuid;
 
 /// Shells that take `-l`, `-i` and `-c` and understand `exec`.
 const KNOWN: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
@@ -8,11 +13,18 @@ const KNOWN: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
 /// The shell that is always there.
 const PLAIN: &str = "/bin/sh";
 
+/// The shell that runs this user's commands.
+pub fn of_user() -> PathBuf {
+    let users = fs::read("/etc/passwd").unwrap_or_default();
+    let variable = env::var_os("SHELL").map(PathBuf::from);
+    login_shell(&String::from_utf8_lossy(&users), getuid().as_raw(), variable.as_deref())
+}
+
 /// The shell a user logs in with, or `/bin/sh` when Kennel does not know how to talk to that one.
 ///
 /// `users` is the text of `/etc/passwd`. `variable` is the value of `SHELL`, for users that are kept
 /// somewhere else, such as on a company's server.
-pub fn login_shell(users: &str, uid: u32, variable: Option<&Path>) -> PathBuf {
+fn login_shell(users: &str, uid: u32, variable: Option<&Path>) -> PathBuf {
     let uid = uid.to_string();
     let line = users.lines().find(|line| line.split(':').nth(2) == Some(&uid));
     let saved = line.and_then(|line| line.split(':').nth(6)).filter(|shell| !shell.is_empty());
