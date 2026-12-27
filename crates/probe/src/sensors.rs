@@ -23,17 +23,17 @@ const ENOUGH_POWER: f32 = 0.5;
 /// The last values, and the helper that reads new ones.
 pub struct Sensors {
     sys: Arc<Path>,
-    helper: Option<Receiver<Readings>>,
+    helper: Option<Receiver<Reading>>,
     pub temperature: Option<f32>,
     pub battery: Option<Battery>,
     temperature_at: Option<Instant>,
     battery_at: Option<Instant>,
 }
 
-/// What a helper found. `None` for what it was not asked for.
-struct Readings {
-    temperature: Option<Option<f32>>,
-    battery: Option<Option<Battery>>,
+/// What a helper found.
+enum Reading {
+    Temperature(Option<f32>),
+    Battery(Option<Battery>),
 }
 
 impl Sensors {
@@ -59,32 +59,33 @@ impl Sensors {
         let (sender, receiver) = channel();
         let sys = self.sys.clone();
         let work = move || {
-            let _ = sender.send(Readings {
-                temperature: temperature.then(|| read_temperature(&sys)),
-                battery: battery.then(|| read_battery(&sys)),
-            });
+            if temperature {
+                let _ = sender.send(Reading::Temperature(read_temperature(&sys)));
+            }
+            if battery {
+                let _ = sender.send(Reading::Battery(read_battery(&sys)));
+            }
         };
         if thread::Builder::new().name("sensors".into()).spawn(work).is_ok() {
             self.helper = Some(receiver);
         }
     }
 
-    /// Take what the helper found, if it is back within this time.
+    /// Take what the helper found so far, and wait at most this long for the rest.
     pub fn collect(&mut self, patience: Duration) {
-        let Some(helper) = &self.helper else { return };
-        match helper.recv_timeout(patience) {
-            Err(RecvTimeoutError::Timeout) => return,
-            Err(RecvTimeoutError::Disconnected) => {}
-            Ok(readings) => {
-                if let Some(temperature) = readings.temperature {
-                    (self.temperature, self.temperature_at) = (temperature, Some(Instant::now()));
+        let deadline = Instant::now() + patience;
+        while let Some(helper) = &self.helper {
+            match helper.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Reading::Temperature(value)) => {
+                    (self.temperature, self.temperature_at) = (value, Some(Instant::now()));
                 }
-                if let Some(battery) = readings.battery {
-                    (self.battery, self.battery_at) = (battery, Some(Instant::now()));
+                Ok(Reading::Battery(value)) => {
+                    (self.battery, self.battery_at) = (value, Some(Instant::now()));
                 }
+                Err(RecvTimeoutError::Timeout) => return,
+                Err(RecvTimeoutError::Disconnected) => self.helper = None,
             }
         }
-        self.helper = None;
     }
 }
 
@@ -336,8 +337,11 @@ mod tests {
         sensors.collect(Duration::ZERO);
         assert!(start.elapsed() < Duration::from_millis(5));
         assert!(sensors.helper.is_some());
-        sender.send(Readings { temperature: Some(Some(50.0)), battery: None }).unwrap();
+        sender.send(Reading::Temperature(Some(50.0))).unwrap();
         sensors.collect(Duration::ZERO);
-        assert_eq!((sensors.temperature, sensors.helper.is_none()), (Some(50.0), true));
+        assert_eq!((sensors.temperature, sensors.helper.is_some()), (Some(50.0), true));
+        drop(sender);
+        sensors.collect(Duration::ZERO);
+        assert!(sensors.helper.is_none());
     }
 }

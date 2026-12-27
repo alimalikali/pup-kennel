@@ -4,6 +4,8 @@
 use std::{
     env, fs,
     process::{Child, Command},
+    thread::sleep,
+    time::Duration,
 };
 
 #[path = "../examples/refresh.rs"]
@@ -26,6 +28,8 @@ fn looking_at_400_processes_takes_less_than_3_ms() {
     let running = entries.filter(|entry| entry.file_name().as_encoded_bytes()[0].is_ascii_digit()).count();
     let _idle: Vec<_> =
         (running..420).map(|_| Idle(Command::new("sleep").arg("300").spawn().unwrap())).collect();
+    // Starting programs keep all cores busy for a moment.
+    sleep(Duration::from_secs(1));
     let numbers = refresh::measure().unwrap();
     println!("{numbers}");
     // An emulated machine is about ten times slower, see tests/vm/run.sh.

@@ -1,5 +1,7 @@
 //! Visits a server that does not answer, as a sleeping one.
 
+#![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
 use std::{
     fs,
     io::Write,

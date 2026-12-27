@@ -57,7 +57,10 @@ pub fn measure() -> Result<Numbers, Box<dyn Error>> {
     for name in ["one", "two", "three"] {
         sensor.attend(&ProjectId::from_name(name), cgroup_id)?;
     }
-    let visited = rounds(|| Ok(drop(sensor.visited()?)))?;
+    let visited = rounds(|| {
+        sensor.visited()?;
+        Ok(())
+    })?;
 
     Ok(Numbers {
         processes: snapshot.processes.len(),

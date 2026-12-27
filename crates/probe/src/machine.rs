@@ -149,8 +149,8 @@ fn words(line: &[u8]) -> impl Iterator<Item = &[u8]> {
     line.split(|&byte| byte == b' ').filter(|word| !word.is_empty())
 }
 
-fn sum<'a>(text: &'a [u8], mut read: impl FnMut(&'a [u8]) -> Option<(&'a [u8], [u64; 2])>) -> [u64; 2] {
-    lines(text).filter_map(|line| read(line)).fold([0, 0], |sum, (_, two)| [sum[0] + two[0], sum[1] + two[1]])
+fn sum<'a>(text: &'a [u8], read: impl FnMut(&'a [u8]) -> Option<(&'a [u8], [u64; 2])>) -> [u64; 2] {
+    lines(text).filter_map(read).fold([0, 0], |sum, (_, two)| [sum[0] + two[0], sum[1] + two[1]])
 }
 
 /// Number of cores, and busy and total time of all of them, from `/proc/stat`.

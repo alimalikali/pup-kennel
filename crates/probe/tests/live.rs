@@ -1,5 +1,7 @@
 //! Looks at this machine through the public interface, with real sockets and processes.
 
+#![allow(clippy::unwrap_used, reason = "a test stops at the first surprise")]
+
 use std::{
     net::{TcpListener, TcpStream},
     os::fd::OwnedFd,
@@ -89,6 +91,22 @@ fn processor_use_is_measured_between_two_looks() {
     assert!((20.0..=130.0).contains(&cpu), "{cpu}");
     drop(busy);
     probe.refresh().unwrap();
+}
+
+#[test]
+fn processes_that_come_and_go_are_no_error() {
+    let _turn = turn();
+    let _busy: Vec<_> = (0..3)
+        .map(|_| Helper::start(Command::new("sh").args(["-c", "while :; do /bin/true; done"])))
+        .collect();
+    let mut probe = look();
+    for _ in 0..50 {
+        probe.refresh().unwrap();
+        for process in &probe.snapshot().processes {
+            assert!(!process.name.contains(char::is_control) && process.cpu >= 0.0, "{process:?}");
+            let _ = probe.details(process.key);
+        }
+    }
 }
 
 #[test]

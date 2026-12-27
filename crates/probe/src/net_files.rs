@@ -34,8 +34,8 @@ fn address(text: &[u8]) -> Option<(u8, ([u8; 16], u16))> {
     let (digits, port) = (text.get(..colon)?, hex(text.get(colon + 1..)?)?);
     let mut address = [0; 16];
     // Each group of eight digits is a number in the order of this processor.
-    for (bytes, digits) in address.chunks_exact_mut(4).zip(digits.chunks(8)) {
-        bytes.copy_from_slice(&hex(digits)?.to_ne_bytes());
+    for (bytes, digits) in address.as_chunks_mut().0.iter_mut().zip(digits.chunks(8)) {
+        *bytes = hex(digits)?.to_ne_bytes();
     }
     Some((if digits.len() > 8 { IPV6 } else { IPV4 }, (address, port as u16)))
 }
