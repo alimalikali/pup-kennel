@@ -3,6 +3,7 @@
 //! `pup-kennel --demo` opens it. `pup-kennel --demo --screenshot file.png` draws it into a file and needs no
 //! screen for that.
 
+mod laptop;
 mod picture;
 mod worker;
 

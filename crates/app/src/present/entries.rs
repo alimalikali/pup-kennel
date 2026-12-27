@@ -111,7 +111,8 @@ fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -
     busy_with(entry, doing)
 }
 
-fn dev_server(stray: &Stray, running: &[Task], now: SystemTime) -> Entry {
+/// One dev server outside Kennel.
+pub fn dev_server(stray: &Stray, running: &[Task], now: SystemTime) -> Entry {
     let command = command(&stray.command);
     let (lead, rest) = match &stray.origin {
         Origin::Unknown if stray.left_running => {

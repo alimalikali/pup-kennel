@@ -11,6 +11,8 @@ use crate::ui::Reading;
 
 /// How many looks the small lines cover. A minute, while somebody watches.
 const LOOKS: usize = 60;
+/// Fewer looks than this are a speck and not a line.
+const FEWEST_LOOKS: usize = 5;
 /// The box of a small line.
 const WIDTH: f32 = 64.0;
 const HEIGHT: f32 = 18.0;
@@ -69,12 +71,12 @@ fn charge(battery: Battery) -> String {
     }
 }
 
-/// A small line that ends at the right edge with the newest value. Changes smaller than `calm` percent
+/// A small line that grows from the left and moves on once it is full. Changes smaller than `calm` percent
 /// points don't fill the height, so that noise looks like noise.
 fn path(values: &VecDeque<f32>, calm: f32) -> String {
     use std::fmt::Write as _;
 
-    if values.len() < 2 {
+    if values.len() < FEWEST_LOOKS {
         return String::new();
     }
     let lowest = values.iter().copied().fold(f32::MAX, f32::min);
@@ -82,11 +84,10 @@ fn path(values: &VecDeque<f32>, calm: f32) -> String {
     let span = (highest - lowest).max(calm);
     let bottom = f32::midpoint(lowest, highest) - span / 2.0;
     let step = (WIDTH - 2.0 * EDGE) / (LOOKS - 1) as f32;
-    let first = LOOKS - values.len().min(LOOKS);
 
     let mut path = String::with_capacity(values.len() * 11);
     for (index, value) in values.iter().enumerate() {
-        let across = EDGE + (first + index) as f32 * step;
+        let across = EDGE + index as f32 * step;
         let down = HEIGHT - EDGE - (value - bottom) / span * (HEIGHT - 2.0 * EDGE);
         let command = if index == 0 { 'M' } else { 'L' };
         // Writing to a String can't fail.
@@ -168,7 +169,14 @@ mod tests {
                 .collect();
             ys.iter().copied().fold(f32::MIN, f32::max) - ys.iter().copied().fold(f32::MAX, f32::min)
         };
-        assert!(height(&[10.0, 12.0, 10.0]) < 2.0);
-        assert!((height(&[10.0, 90.0, 10.0]) - 14.0).abs() < 0.1);
+        assert!(height(&[10.0, 12.0, 10.0, 12.0, 10.0]) < 2.0);
+        assert!((height(&[10.0, 90.0, 10.0, 90.0, 10.0]) - 14.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_new_line_grows_from_the_left() {
+        let line = |looks: usize| path(&vec![10.0; looks].into(), 20.0);
+        assert_eq!(line(FEWEST_LOOKS - 1), "", "a speck says nothing");
+        assert!(line(FEWEST_LOOKS).starts_with("M2.0 "), "{}", line(FEWEST_LOOKS));
     }
 }

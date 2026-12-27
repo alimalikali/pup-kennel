@@ -18,7 +18,7 @@ use slint::{
     },
 };
 
-use super::worker::{Data, overview};
+use super::laptop::{Data, Laptop};
 use crate::{messages::Event, window::Screen};
 
 /// What to draw, from the arguments.
@@ -77,8 +77,10 @@ pub fn take(wanted: &Wanted, file: &Path) -> Result<(), String> {
     screen.app.show().map_err(|error| error.to_string())?;
     window.dispatch_event(WindowEvent::WindowActiveChanged(true));
 
-    for look in 0..60 {
-        screen.hear(Event::Looked(Box::new(overview(wanted.data, look))));
+    let mut laptop = Laptop::new(wanted.data);
+    for second in 0..60 {
+        laptop.second = second;
+        screen.hear(Event::Looked(Box::new(laptop.look())));
     }
     screen.draw();
     settle(&screen)?;
@@ -107,8 +109,13 @@ fn settle(screen: &Screen) -> Result<(), String> {
 }
 
 fn show(screen: &Screen, thing: &str) -> Result<(), String> {
-    match thing {
+    let (name, value) = thing.split_once(':').unwrap_or((thing, ""));
+    match name {
         "bottom" => screen.app.invoke_scroll_to_end(),
+        "search" => {
+            screen.app.invoke_focus_search();
+            screen.app.invoke_look_for(value.into());
+        }
         _ => return Err(format!("There is no {thing} to show")),
     }
     Ok(())

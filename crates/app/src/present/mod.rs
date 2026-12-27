@@ -4,6 +4,7 @@ pub mod entries;
 pub mod memory;
 pub mod ports;
 pub mod readings;
+pub mod search;
 
 use kennel_core::words::one_line;
 

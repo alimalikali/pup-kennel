@@ -33,6 +33,18 @@ export struct Entry {
     busy: bool,
 }
 
+// An answer to what is typed in the search box.
+export struct Found {
+    title: string,
+    detail: string,
+    // Pressing Enter does something.
+    acts: bool,
+    // It was pressed once, and asks for a second time.
+    asks: bool,
+    // The project it is about. Its buttons are beside the answer.
+    project: Entry,
+}
+
 // A number about the laptop.
 export struct Reading {
     name: string,

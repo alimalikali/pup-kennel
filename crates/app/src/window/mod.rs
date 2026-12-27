@@ -1,8 +1,12 @@
 //! The window: it draws what `present` says and passes on what people do.
 
+mod desktop;
 mod list;
 mod screen;
+mod search;
 mod state;
+#[cfg(test)]
+mod tests;
 
 use std::{
     future::poll_fn,
@@ -72,6 +76,7 @@ pub fn run(start: impl FnOnce(Emit) -> Sender<Request>, options: Options) -> Res
         screen.hear(event);
     }
     screen.draw();
+    desktop::connect(&screen);
     screen.app.show()?;
     slint::spawn_local(listen(Rc::clone(&screen), inbox, waker)).map_err(|error| error.to_string())?;
     slint::run_event_loop_until_quit()
@@ -89,6 +94,8 @@ async fn listen(screen: Rc<Screen>, inbox: Receiver<Event>, waker: Arc<Mutex<Opt
         }
         if has_news {
             screen.draw();
+            // Minimising is not always announced.
+            screen.look_around();
         }
         Poll::<()>::Pending
     })

@@ -4,15 +4,17 @@ use std::path::PathBuf;
 
 use kennel_core::{Mood, Overview, ProcessKey, ProjectId, Stray, store::Settings, traits::Stop};
 
+use super::search::SearchBox;
 use crate::{
-    messages::{Event, Outcome, Request, Task},
+    messages::{Event, Outcome, Pace, Request, Task},
     present::{
         entries,
         memory::memory,
         ports::ports,
         readings::{History, readings},
+        search::{Does, answers},
     },
-    ui::{self, Action, Entry, MemoryPart, PortItem, Reading},
+    ui::{self, Action, Entry, Found, MemoryPart, PortItem, Reading},
 };
 
 /// What the window should do after something happened.
@@ -20,6 +22,10 @@ use crate::{
 pub enum Effect {
     /// Ask the worker for something.
     Ask(Request),
+    /// Put this into the clipboard.
+    Copy(String),
+    /// Put the window in front of the others.
+    ComeForward,
 }
 
 /// Everything the window shows, ready to be drawn.
@@ -35,6 +41,9 @@ pub struct View {
     pub ports: Vec<PortItem>,
     pub memory: Vec<MemoryPart>,
     pub panel_icon: bool,
+    pub typed: String,
+    pub answers: Vec<Found>,
+    pub selected_answer: usize,
 }
 
 /// What the window knows.
@@ -48,6 +57,9 @@ pub struct State {
     /// Tasks that were asked for and have not ended.
     running: Vec<Task>,
     settings: Settings,
+    search: SearchBox,
+    /// What the worker was told last.
+    pace: Option<Pace>,
 }
 
 impl State {
@@ -62,6 +74,7 @@ impl State {
 
     /// Take in what the worker says.
     pub fn hear(&mut self, event: Event) -> Vec<Effect> {
+        let mut effects = Vec::new();
         match event {
             Event::Looked(overview) => {
                 self.history.note(&overview.machine);
@@ -74,9 +87,30 @@ impl State {
             }
             Event::Ended(task, outcome) => self.ended(&task, outcome),
             Event::Settings(settings) => self.settings = settings,
+            Event::Show => effects.push(Effect::ComeForward),
             _ => {}
         }
-        Vec::new()
+        self.find_answers();
+        effects
+    }
+
+    /// The window got or lost the focus, or it was hidden or shown.
+    pub fn is_seen(&mut self, has_focus: bool, is_hidden: bool) -> Vec<Effect> {
+        let pace = match (is_hidden, has_focus) {
+            (true, _) => Pace::Paused,
+            (false, true) => Pace::Watching,
+            (false, false) => Pace::Background,
+        };
+        if self.pace.replace(pace) == Some(pace) {
+            Vec::new()
+        } else {
+            vec![Effect::Ask(Request::Pace(pace))]
+        }
+    }
+
+    /// Somebody pressed Esc: close what is open, one thing at a time.
+    pub fn escape(&mut self) -> Vec<Effect> {
+        self.look_for("")
     }
 
     fn ended(&mut self, task: &Task, _outcome: Outcome) {
@@ -127,6 +161,61 @@ impl State {
     pub fn toggle_panel_icon(&mut self) -> Vec<Effect> {
         self.settings.tray_icon = !self.settings.tray_icon;
         vec![Effect::Ask(Request::SetSettings(self.settings.clone()))]
+    }
+
+    /// Somebody typed in the search box, or it should be empty again.
+    pub fn look_for(&mut self, text: &str) -> Vec<Effect> {
+        self.search.look_for(text);
+        self.find_answers();
+        Vec::new()
+    }
+
+    /// Somebody pressed an arrow key in the search box.
+    pub fn step_answer(&mut self, by: i32) -> Vec<Effect> {
+        self.search.step(by);
+        self.find_answers();
+        Vec::new()
+    }
+
+    /// Somebody moved the mouse to an answer.
+    pub fn select_answer(&mut self, index: usize) -> Vec<Effect> {
+        self.search.select(index);
+        self.find_answers();
+        Vec::new()
+    }
+
+    /// Somebody pressed Enter on an answer, or clicked it.
+    pub fn press_answer(&mut self, index: usize) -> Vec<Effect> {
+        let effects = match self.search.press(index) {
+            Does::Nothing => return Vec::new(),
+            Does::AskAgain(_) => {
+                self.find_answers();
+                return Vec::new();
+            }
+            Does::Type(text) => return self.look_for(&text),
+            Does::Close { port, sure } => self.begin(Task::ClosePort { port, sure }),
+            Does::StopServer(key) => self.begin(Task::StopStrays(vec![key])),
+            Does::Copy(command) => vec![Effect::Copy(command)],
+            Does::Act(id, action) => self.act_on_project(id.as_str(), action),
+        };
+        self.look_for("");
+        effects
+    }
+
+    /// Somebody pressed a button beside an answer.
+    pub fn act_on_answer(&mut self, index: usize, action: Action) -> Vec<Effect> {
+        let project = self.search.answer(index).and_then(|answer| answer.project.as_ref());
+        let Some(key) = project.map(|project| project.key.clone()) else { return Vec::new() };
+        let effects = self.act_on_project(&key, action);
+        self.look_for("");
+        effects
+    }
+
+    fn find_answers(&mut self) {
+        if let Some(overview) = &self.overview {
+            let (typed, asked) = (self.search.typed(), self.search.asked());
+            self.search.show(answers(overview, &self.running, &self.home, typed, asked));
+        }
     }
 
     /// Ask for a task. Its row is busy from now on, and pressing the button twice asks only once.
@@ -188,13 +277,19 @@ impl State {
             ports: ports(overview),
             memory: memory(&overview.groups, &overview.machine, self.width),
             panel_icon: self.settings.tray_icon,
+            typed: self.search.typed().to_owned(),
+            answers: self.search.found(),
+            selected_answer: self.search.selected(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use kennel_core::testing::{HOME, demo_overview, port};
+    use kennel_core::{
+        HolderKind,
+        testing::{HOME, demo_overview, port},
+    };
 
     use super::*;
 
@@ -250,6 +345,59 @@ mod tests {
             ask(Task::StopStrays(vec![keys[0]]))
         );
         assert_eq!(state.stop_all_left_running(), ask(Task::StopStrays(keys)));
+    }
+
+    #[test]
+    fn closes_a_port_from_the_search_box() {
+        let mut state = state();
+        state.look_for("3000");
+        assert_eq!(state.view().answers[0].title, "Close port 3000");
+        assert_eq!(state.press_answer(0), ask(Task::ClosePort { port: port(3000), sure: false }));
+        assert_eq!((state.view().typed.as_str(), state.view().answers.len()), ("", 0));
+        assert!(state.view().projects[0].busy);
+
+        state.look_for("5432");
+        assert_eq!(state.press_answer(0), [Effect::Copy("sudo systemctl stop postgresql".into())]);
+    }
+
+    #[test]
+    fn asks_again_before_it_stops_another_program() {
+        let mut overview = demo_overview();
+        overview.ports[0].holder.kind = HolderKind::App(ProcessKey { pid: 1, start_ticks: 1 });
+        let mut state = state();
+        state.hear(Event::Looked(Box::new(overview)));
+        state.look_for("631");
+        assert_eq!(state.press_answer(0), []);
+        assert_eq!(state.view().answers[0].title, "Press Enter again to stop Printing");
+        state.hear(Event::Looked(Box::new(state.overview.clone().unwrap())));
+        assert_eq!(state.press_answer(0), ask(Task::ClosePort { port: port(631), sure: true }));
+    }
+
+    #[test]
+    fn a_project_can_be_started_and_stopped_from_the_search_box() {
+        let mut state = state();
+        state.look_for("ledg");
+        assert_eq!(state.press_answer(0), [Effect::Ask(Request::OpenPage(port(3000)))]);
+        state.look_for("ledg");
+        assert_eq!(state.act_on_answer(0, Action::Sleep), ask(Task::Sleep(id("ledgerly"))));
+        assert_eq!(state.view().typed, "");
+    }
+
+    #[test]
+    fn tells_the_worker_how_often_to_look_only_when_that_changes() {
+        let pace = |pace| [Effect::Ask(Request::Pace(pace))];
+        let mut state = state();
+        assert_eq!(state.is_seen(true, false), pace(Pace::Watching));
+        assert_eq!(state.is_seen(true, false), []);
+        assert_eq!(state.is_seen(false, false), pace(Pace::Background));
+        assert_eq!(state.is_seen(false, true), pace(Pace::Paused));
+        assert_eq!(state.is_seen(true, true), []);
+        assert_eq!(state.is_seen(true, false), pace(Pace::Watching));
+    }
+
+    #[test]
+    fn comes_to_the_front_when_it_is_started_again() {
+        assert_eq!(state().hear(Event::Show), [Effect::ComeForward]);
     }
 
     #[test]

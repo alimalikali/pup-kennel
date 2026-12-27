@@ -2,20 +2,22 @@ import { Action, Entry, Tone } from "data.slint";
 import { FocusRing, PushButton, Tag, Weight } from "parts.slint";
 import { Reveal, Theme } from "theme.slint";
 
-component Actions inherits HorizontalLayout {
+// The buttons of a project or a dev server.
+export component Actions inherits HorizontalLayout {
     in property <Entry> entry;
+    in property <bool> on-board;
     callback act(Action);
 
     alignment: end;
     spacing: 8px;
 
-    if root.entry.can-start: PushButton { text: "Start"; weight: Weight.go; enabled: !root.entry.busy; clicked => { root.act(Action.start); } }
-    if root.entry.can-wake: PushButton { text: "Wake"; weight: Weight.wake; enabled: !root.entry.busy; clicked => { root.act(Action.wake); } }
-    if root.entry.can-open: PushButton { text: "Open"; enabled: !root.entry.busy; clicked => { root.act(Action.open); } }
-    if root.entry.can-sleep: PushButton { text: "Sleep"; enabled: !root.entry.busy; clicked => { root.act(Action.sleep); } }
-    if root.entry.can-edit: PushButton { text: "Edit"; enabled: !root.entry.busy; clicked => { root.act(Action.edit); } }
-    if root.entry.can-save: PushButton { text: "Save as project"; enabled: !root.entry.busy; clicked => { root.act(Action.save); } }
-    if root.entry.can-stop: PushButton { text: "Stop"; enabled: !root.entry.busy; clicked => { root.act(Action.stop); } }
+    if root.entry.can-start: PushButton { text: "Start"; weight: Weight.go; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.start); } }
+    if root.entry.can-wake: PushButton { text: "Wake"; weight: Weight.wake; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.wake); } }
+    if root.entry.can-open: PushButton { text: "Open"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.open); } }
+    if root.entry.can-sleep: PushButton { text: "Sleep"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.sleep); } }
+    if root.entry.can-edit: PushButton { text: "Edit"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.edit); } }
+    if root.entry.can-save: PushButton { text: "Save as project"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.save); } }
+    if root.entry.can-stop: PushButton { text: "Stop"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.stop); } }
 }
 
 // Two texts that read as one. The first one is brighter or coloured.

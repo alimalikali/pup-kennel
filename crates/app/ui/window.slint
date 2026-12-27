@@ -1,11 +1,12 @@
-import { Action, Entry, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone } from "data.slint";
+import { Action, Entry, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone } from "data.slint";
 import { MemoryBar, Ports, Readings } from "page.slint";
 import { Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine } from "rows.slint";
 import { ScrollBar } from "scroll.slint";
+import { Answers, SearchBox } from "search.slint";
 import { Reveal, Theme } from "theme.slint";
 
-export { Action, Entry, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone }
+export { Action, Entry, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone }
 
 export component AppWindow inherits Window {
     in property <string> headline;
@@ -20,9 +21,21 @@ export component AppWindow inherits Window {
     in property <[MemoryPart]> memory;
     in property <bool> panel-icon;
 
+    out property <string> typed: search.typed;
+    in property <[Found]> answers;
+    in property <int> selected-answer;
+
     // Room between the margins, which decides what fits into the memory bar.
     out property <length> page-width: root.width - 2 * Theme.margin;
     property <bool> narrow: root.width < 860px;
+
+    public function focus-search() {
+        search.take-focus();
+    }
+
+    public function type-in-search(text: string) {
+        search.type-in(text);
+    }
 
     public function scroll-to-end() {
         page.content-y = min(0px, page.height - page.content-height);
@@ -34,6 +47,11 @@ export component AppWindow inherits Window {
     callback stop-all-left-running;
     callback add-folder;
     callback pick-port(port: string);
+    callback look-for(text: string);
+    callback step-answer(by: int);
+    callback select-answer(index: int);
+    callback press-answer(index: int);
+    callback act-on-answer(index: int, action: Action);
     callback toggle-panel-icon;
     callback show-about;
 
@@ -46,6 +64,11 @@ export component AppWindow inherits Window {
     min-height: 480px;
 
     changed page-width => { root.resized(); }
+
+    // A click on nothing takes the cursor out of the search box.
+    TouchArea {
+        clicked => { resting.focus(); }
+    }
 
     page := Flickable {
         y: 78px;
@@ -149,7 +172,10 @@ export component AppWindow inherits Window {
                 Ports {
                     ports: root.ports;
                     columns: root.narrow ? 2 : 3;
-                    pressed(port) => { root.pick-port(port); }
+                    pressed(port) => {
+                        root.pick-port(port);
+                        search.take-focus();
+                    }
                 }
             }
 
@@ -194,6 +220,49 @@ export component AppWindow inherits Window {
         visible-height: page.height;
         content-height: page.content-height;
         content-y <=> page.content-y;
+    }
+
+    // Holds the keyboard focus until somebody moves it. The next stop is the search box.
+    resting := FocusScope {
+        focus-on-click: false;
+    }
+    init => { resting.focus(); }
+
+    if root.typed != "": TouchArea {
+        clicked => { root.look-for(""); }
+        scroll-event(event) => { accept }
+    }
+
+    search := SearchBox {
+        x: Theme.margin;
+        y: 20px;
+        width: root.page-width;
+        edited(text) => { root.look-for(text); }
+        step(by) => { root.step-answer(by); }
+        press => { root.press-answer(root.selected-answer); }
+    }
+
+    if root.typed != "": Answers {
+        x: Theme.margin;
+        y: search.y + search.height + 6px;
+        width: root.page-width;
+        answers: root.answers;
+        selected: root.selected-answer;
+        select(index) => { root.select-answer(index); }
+        press(index) => { root.press-answer(index); }
+        act(index, action) => { root.act-on-answer(index, action); }
+    }
+
+    // Slint copies only out of a text input.
+    clipboard := TextInput {
+        visible: false;
+        enabled: false;
+    }
+
+    public function copy(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
     }
 
     // Scrolls to what the keyboard reached.

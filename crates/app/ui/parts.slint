@@ -21,6 +21,8 @@ export component FocusRing {
 
 export component PushButton inherits Rectangle {
     in property <string> text;
+    // It lies on a board, so its own face has to be lighter.
+    in property <bool> on-board;
     in property <string> label: text;
     in property <Weight> weight;
     in property <bool> enabled: true;
@@ -37,6 +39,7 @@ export component PushButton inherits Rectangle {
     property <color> face: weight == Weight.go ? Theme.meadow
         : weight == Weight.wake ? Theme.dusk
         : weight == Weight.end ? Theme.coral
+        : on-board ? Theme.rim
         : Theme.board;
     property <color> ink: weight == Weight.go ? Theme.meadow-ink
         : weight == Weight.wake ? Theme.dusk-ink
@@ -95,6 +98,24 @@ export component PushButton inherits Rectangle {
     }
 
     if scope.has-focus: FocusRing { }
+}
+
+// The name of a key.
+export component KeyCap inherits Rectangle {
+    in property <string> text <=> words.text;
+
+    width: words.preferred-width + 18px;
+    height: 23px;
+    border-width: 1px;
+    border-color: Theme.rim;
+    border-radius: 5px;
+
+    words := Text {
+        color: Theme.mist;
+        font-size: 14px;
+        font-weight: 500;
+        accessible-role: none;
+    }
 }
 
 // The dog tag with a port on it.
