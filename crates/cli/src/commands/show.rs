@@ -28,17 +28,24 @@ pub enum Need {
 
 /// Look at the laptop.
 pub fn look(parts: &Parts, need: Need) -> Result<Overview, Failure> {
+    let (overview, mistake) = look_past_mistakes(parts, need)?;
+    mistake.map(|()| overview)
+}
+
+/// The same, but without the saved projects when their file has a mistake in it. The mistake comes along, to
+/// be told after everything else.
+fn look_past_mistakes(parts: &Parts, need: Need) -> Result<(Overview, Result<(), Failure>), Failure> {
     let mut monitor = parts.monitor()?;
     if need == Need::HowTheyEnded {
         monitor.expect_failure();
     }
-    let overview = monitor.look()?;
-    if need != Need::ProcessorUse {
-        return Ok(overview);
+    let (mut overview, mut mistake) = monitor.look_past_mistakes()?;
+    if need == Need::ProcessorUse {
+        // A second look also learns how projects ended.
+        thread::sleep(BETWEEN_LOOKS);
+        (overview, mistake) = monitor.look_past_mistakes()?;
     }
-    // A second look also learns how projects ended.
-    thread::sleep(BETWEEN_LOOKS);
-    Ok(monitor.look()?)
+    Ok((overview, mistake.map_or(Ok(()), |mistake| Err(mistake.into()))))
 }
 
 /// Look at one project. `None` when it is not saved any more.
@@ -64,31 +71,36 @@ pub fn list(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failur
 
 /// `kennel ports`
 pub fn ports(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failure> {
-    let overview = look(parts, Need::WhatRuns)?;
+    let (overview, mistake) = look_past_mistakes(parts, Need::WhatRuns)?;
     if format.json {
-        return print(&json::Ports::from(&overview), page);
+        print(&json::Ports::from(&overview), page)?;
+    } else {
+        pages::ports(&overview, page);
     }
-    pages::ports(&overview, page);
-    Ok(())
+    mistake
 }
 
 /// `kennel status`
 pub fn status(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failure> {
-    let overview = look(parts, Need::ProcessorUse)?;
+    let (overview, mistake) = look_past_mistakes(parts, Need::ProcessorUse)?;
     if format.json {
-        return print(&json::Status::from(&overview), page);
+        print(&json::Status::from(&overview), page)?;
+    } else {
+        pages::status(&overview, page);
     }
-    pages::status(&overview, page);
-    Ok(())
+    mistake
 }
 
 /// `kennel leftovers`
 pub fn leftovers(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failure> {
+    let need = if format.json { Need::ProcessorUse } else { Need::WhatRuns };
+    let (overview, mistake) = look_past_mistakes(parts, need)?;
     if format.json {
-        return print(&json::Leftovers::from(&look(parts, Need::ProcessorUse)?), page);
+        print(&json::Leftovers::from(&overview), page)?;
+    } else {
+        pages::leftovers(&overview, page);
     }
-    pages::leftovers(&look(parts, Need::WhatRuns)?, page);
-    Ok(())
+    mistake
 }
 
 /// Print JSON.

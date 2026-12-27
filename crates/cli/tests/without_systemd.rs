@@ -181,6 +181,30 @@ fn says_where_the_output_of_a_project_is_that_somebody_else_started() {
 }
 
 #[test]
+fn a_mistake_in_the_saved_projects_hides_nothing_else() {
+    let desk = Desk::new();
+    desk.kennel(&["add"]);
+    let file = desk.home().join(".config/pup-kennel/projects.toml");
+    fs::write(&file, fs::read_to_string(&file).unwrap().replace("port = 3100", "port = 3100,")).unwrap();
+    for (arguments, part) in [
+        (&["ports"] as &[&str], ""),
+        (&["ports", "--json"], "\"ports\": ["),
+        (&["status"], "\nMemory "),
+        (&["leftovers"], "Nothing was left running."),
+    ] {
+        let answer = desk.kennel(arguments);
+        assert!(!answer.out.is_empty() && answer.out.contains(part), "{arguments:?}: {}", answer.out);
+        assert_eq!(answer.code, Some(1), "{arguments:?}");
+        assert!(answer.err.contains("projects.toml has a mistake in it"), "{arguments:?}: {}", answer.err);
+    }
+    // These need to know the projects.
+    for arguments in [&[] as &[&str], &["list"], &["leftovers", "--stop"], &["stop", "1"]] {
+        let answer = desk.kennel(arguments);
+        assert_eq!((answer.code, answer.out.as_str()), (Some(1), ""), "{arguments:?}: {}", answer.err);
+    }
+}
+
+#[test]
 fn works_without_systemd_as_far_as_that_goes() {
     let desk = Desk::new();
     assert_eq!(desk.kennel(&["wake", "--all"]).out, "Nothing sleeps.\n");
