@@ -162,6 +162,8 @@ answer=$(page "$web")
 visit=$(($(now) - begin_visit))
 check "a visit right after it fell asleep wakes it, too ($visit ms)" '[ "$answer" = "hello from bashrc" ]'
 k sleep e2e-web
+k start e2e-web
+check "a start says that it is asleep" '[[ $code = 1 && $err = "\"e2e-web\" is asleep. To wake it, run: kennel wake e2e-web" ]]'
 k watch
 check "a second watcher leaves at once" '[ $code = 0 ] && [ $ms -lt 4000 ]'
 k wake e2e-web

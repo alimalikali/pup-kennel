@@ -8,13 +8,13 @@ use std::{
 };
 
 use kennel_core::{
-    HolderKind, Port, Project,
+    HolderKind, Port, Project, ProjectState,
     engine::{Kennel, Ready, StartError, StartOptions},
     words::{self, one_line},
 };
 use signal_hook::{consts::SIGINT, low_level};
 
-use super::{find, stop::not_closed};
+use super::{find, show::look_at, stop::not_closed};
 use crate::{
     exit::{Exit, Failure},
     output::{
@@ -38,6 +38,11 @@ pub fn start(
     let kennel = parts.kennel()?;
     let project = find(&kennel, typed)?;
     let begin = Instant::now();
+    if look_at(parts, &project.id)?.is_some_and(|view| view.state == ProjectState::Asleep) {
+        let asleep = format!("\"{}\" is asleep", one_line(&project.name));
+        let next = format!("To wake it, run: kennel wake {}", project.id);
+        return Err(Failure::new(Exit::Failed, asleep).with_next(next));
+    }
     let _line = Waiting::for_start_of(&project);
     kennel.start(&project.id, options).map_err(|problem| not_started(problem, &project))?;
     if wait {
