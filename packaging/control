@@ -1,0 +1,18 @@
+Package: pup-kennel
+Version: @version@
+Architecture: amd64
+Maintainer: Ali Malik <ali.polymath.dev@gmail.com>
+Installed-Size: @size@
+Depends: libc6 (>= 2.35), libfontconfig1, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libxkbcommon0
+Recommends: xdg-desktop-portal, xdg-utils
+Section: devel
+Priority: optional
+Homepage: https://github.com/alimalikali/pup-kennel
+Description: see what your laptop runs, and manage your dev servers
+ Pup Kennel shows the projects, ports and programs of a laptop at a glance.
+ It starts, sleeps and stops a developer's projects in one click, and wakes a
+ sleeping project when somebody opens its page.
+ .
+ It needs no root, runs no background service while nothing sleeps, and sends
+ nothing over the network. The package has the window, pup-kennel, and a command
+ for the terminal, kennel.
