@@ -8,7 +8,7 @@ use std::{
 };
 
 use kennel_core::{
-    Draft, Overview,
+    Draft, Overview, ProjectId,
     detect::Suggestion,
     testing::{HOME, demo_overview, port},
 };
@@ -183,4 +183,20 @@ fn tab_goes_around_inside_the_form() {
     person.presses(Key::Return);
     let task = Task::Add(Draft { dir: HOME.into(), ..Draft::default() });
     assert_eq!(person.asked_for().last(), Some(&Request::Do(task)));
+}
+
+#[test]
+fn a_click_on_a_row_opens_it_and_scrolls_it_into_view() {
+    let person = Person::at(demo_overview());
+    let portfolio = ProjectId::from_name("Portfolio");
+    person.screen.app.window().set_size(PhysicalSize::new(1000, 480));
+    person.looks();
+    // Between the name and the buttons of the second project.
+    person.clicks(450.0, 336.0);
+    assert_eq!(person.asked_for(), [Request::FollowLog(Some(portfolio.clone()))]);
+    person.hears(Event::Log(portfolio, vec!["ready".into()]));
+    assert_eq!(person.screen.app.get_opened().output, "ready");
+    // The row moved up and is still there, and a click on it closes it.
+    person.clicks(450.0, 125.0);
+    assert_eq!(person.asked_for(), [Request::FollowLog(None)]);
 }

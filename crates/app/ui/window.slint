@@ -1,14 +1,14 @@
-import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone, Trouble } from "data.slint";
+import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Tone, Trouble } from "data.slint";
 import { ProjectForm } from "form.slint";
 import { MemoryBar, Ports, Readings } from "page.slint";
 import { Notices } from "notices.slint";
 import { Heading, PushButton, Switch, Weight } from "parts.slint";
-import { EntryLine } from "rows.slint";
+import { EntryLine, OpenedPart } from "rows.slint";
 import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
 import { Theme } from "theme.slint";
 
-export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Theme, Tone, Trouble }
+export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Theme, Tone, Trouble }
 
 export component AppWindow inherits Window {
     in property <string> headline;
@@ -16,6 +16,7 @@ export component AppWindow inherits Window {
     in property <[Reading]> readings;
     in property <[Entry]> projects;
     in property <bool> no-projects;
+    in property <Opened> opened;
     in property <[Entry]> left-running;
     in property <string> stop-all;
     in property <[Entry]> others;
@@ -57,6 +58,7 @@ export component AppWindow inherits Window {
 
     callback resized;
     callback act-on-project(key: string, action: Action);
+    callback toggle-project(key: string);
     callback act-on-server(key: string, action: Action);
     callback stop-all-left-running;
     callback add-folder;
@@ -140,10 +142,22 @@ export component AppWindow inherits Window {
                     PushButton { text: "Add a folder"; clicked => { root.add-folder(); } }
                 }
                 Rectangle { height: 6px; }
-                for entry in root.projects: EntryLine {
-                    entry: entry;
-                    narrow: root.narrow;
-                    act(action) => { root.act-on-project(entry.key, action); }
+                for entry in root.projects: VerticalLayout {
+                    property <bool> is-open: entry.key == root.opened.key;
+
+                    EntryLine {
+                        entry: entry;
+                        narrow: root.narrow;
+                        opens: true;
+                        is-open: parent.is-open;
+                        act(action) => { root.act-on-project(entry.key, action); }
+                        toggled => { root.toggle-project(entry.key); }
+                    }
+                    if self.is-open: OpenedPart {
+                        opened: root.opened;
+                        narrow: root.narrow;
+                        act(action) => { root.act-on-project(entry.key, action); }
+                    }
                 }
                 if root.no-projects: Rectangle {
                     height: 57px;

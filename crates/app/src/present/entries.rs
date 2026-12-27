@@ -7,14 +7,44 @@ use kennel_core::{
     words::{ago, bytes, duration, exit_reason, one_line, percent},
 };
 
+use super::log::last_lines;
 use crate::{
     messages::Task,
-    ui::{Entry, Metal, Tone},
+    ui::{Entry, Metal, Opened, Tone},
 };
+
+/// Lines of the output that an open row shows.
+const LINES: usize = 12;
 
 /// The saved projects.
 pub fn projects(overview: &Overview, running: &[Task], home: &Path) -> Vec<Entry> {
     overview.projects.iter().map(|view| project(view, running, home, overview.taken_at)).collect()
+}
+
+/// What a project shows below its line while its row is open.
+pub fn opened(view: &ProjectView, running: &[Task], log: &[String]) -> Opened {
+    let is_elsewhere = matches!(view.state, ProjectState::Elsewhere(_));
+    let runs = matches!(view.state, ProjectState::Starting | ProjectState::Awake | ProjectState::Asleep);
+    // The lines of an earlier run would look like those of the one that runs now.
+    let output = if is_elsewhere { String::new() } else { last_lines(log, LINES) };
+    Opened {
+        key: view.project.id.as_str().into(),
+        prints_here: !is_elsewhere,
+        note: match (is_elsewhere, runs) {
+            (true, _) => "Kennel didn't start it, so its output is where it was started",
+            (false, true) => "It hasn't printed anything yet",
+            (false, false) => "It prints here while it runs",
+        }
+        .into(),
+        can_restart: runs,
+        can_force_stop: runs || is_elsewhere,
+        // The line itself has this button when the folder is gone.
+        can_edit: view.state != ProjectState::FolderMissing,
+        can_open_folder: view.state != ProjectState::FolderMissing,
+        can_open_log: !output.is_empty(),
+        busy: doing(view, running).is_some(),
+        output: output.into(),
+    }
 }
 
 /// Dev servers outside Kennel that are not saved as a project.
@@ -98,7 +128,13 @@ fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -
         ..Entry::default()
     };
     let entry = if runs { with_numbers(entry, view.memory, view.cpu) } else { entry };
-    let doing = running.iter().find_map(|task| match task {
+    busy_with(entry, doing(view, running))
+}
+
+/// What is being done to a project.
+fn doing(view: &ProjectView, running: &[Task]) -> Option<&'static str> {
+    let project = &view.project;
+    running.iter().find_map(|task| match task {
         Task::Start { id, .. } if *id == project.id => Some("Starting…"),
         Task::Stop { id, .. } if *id == project.id => Some("Stopping…"),
         Task::Restart(id) if *id == project.id => Some("Restarting…"),
@@ -106,8 +142,7 @@ fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -
         Task::Wake(id) if *id == project.id => Some("Waking…"),
         Task::ClosePort { port, .. } if view.ports.contains(port) => Some("Stopping…"),
         _ => None,
-    });
-    busy_with(entry, doing)
+    })
 }
 
 /// One dev server outside Kennel.
@@ -252,6 +287,43 @@ mod tests {
         assert_eq!((line(payrollx).as_str(), payrollx.tone), ("Off, npm start", Tone::Quiet));
         assert_eq!((payrollx.memory.as_str(), payrollx.processor.as_str()), ("", ""));
         assert_eq!(buttons(payrollx), ["Start"]);
+    }
+
+    #[test]
+    fn an_open_row_shows_the_output_and_the_buttons_that_fit_the_state() {
+        let names = |opened: &Opened| {
+            [
+                (opened.can_restart, "Restart"),
+                (opened.can_force_stop, "Force stop"),
+                (opened.can_edit, "Edit"),
+                (opened.can_open_folder, "Open folder"),
+                (opened.can_open_log, "Open log"),
+            ]
+            .into_iter()
+            .filter_map(|(shown, name)| shown.then_some(name))
+            .collect::<Vec<_>>()
+            .join(", ")
+        };
+        let log: Vec<String> = (1..=20).map(|line| format!("  line {line}")).collect();
+        let open = |state| opened(&with_state(state).1, &[], &log);
+
+        let awake = open(ProjectState::Awake);
+        assert_eq!(awake.output.lines().count(), LINES);
+        assert!(awake.output.ends_with("\n  line 20"));
+        assert_eq!(names(&awake), "Restart, Force stop, Edit, Open folder, Open log");
+        assert_eq!(names(&open(ProjectState::Off)), "Edit, Open folder, Open log");
+        assert_eq!(names(&open(ProjectState::FolderMissing)), "Open log");
+
+        let elsewhere = open(ProjectState::Elsewhere(Origin::Terminal));
+        assert_eq!(
+            (elsewhere.output.as_str(), names(&elsewhere).as_str()),
+            ("", "Force stop, Edit, Open folder")
+        );
+
+        let (_, view) = with_state(ProjectState::Awake);
+        let silent = opened(&view, &[Task::Restart(view.project.id.clone())], &[]);
+        assert_eq!(silent.note, "It hasn't printed anything yet");
+        assert!(silent.busy && !silent.can_open_log);
     }
 
     #[test]

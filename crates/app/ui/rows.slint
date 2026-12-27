@@ -1,4 +1,4 @@
-import { Action, Entry, Tone } from "data.slint";
+import { Action, Entry, Opened, Tone } from "data.slint";
 import { FocusRing, PushButton, Tag, Weight } from "parts.slint";
 import { Reveal, Theme } from "theme.slint";
 
@@ -184,6 +184,73 @@ export component EntryLine inherits Rectangle {
                 entry: root.entry;
                 act(action) => { root.act(action); }
             }
+        }
+    }
+}
+
+// The part below an open row: what the project printed last, and what is needed less often.
+export component OpenedPart inherits VerticalLayout {
+    in property <Opened> opened;
+    in property <bool> narrow;
+    callback act(Action);
+
+    // Opened at the lower edge of the window, it would be out of sight.
+    init => { Reveal.show(root.absolute-position.y - 57px, root.height + 57px); }
+
+    padding-left: root.narrow ? 96px : 104px;
+    padding-top: 2px;
+    padding-bottom: 12px;
+    spacing: 6px;
+
+    Rectangle {
+        // Room for all twelve lines from the start, so that nothing moves when they come.
+        height: root.opened.prints-here ? 12 * line.preferred-height + 24px : 42px;
+        border-radius: 7px;
+        background: Theme.well;
+
+        line := Text {
+            visible: false;
+            text: " ";
+            font-family: Theme.code-font;
+            font-size: 13px;
+            line-height-factor: 1.25;
+        }
+
+        Text {
+            x: 14px;
+            y: 12px;
+            width: parent.width - 28px;
+            height: parent.height - 24px;
+            text: root.opened.output;
+            color: Theme.mist;
+            font-family: Theme.code-font;
+            font-size: 13px;
+            line-height-factor: 1.25;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+
+        if root.opened.output == "": Text {
+            x: 14px;
+            height: 42px;
+            text: root.opened.note;
+            color: Theme.mist;
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+    }
+
+    // The first text begins where the box begins.
+    Rectangle {
+        height: 34px;
+        HorizontalLayout {
+            x: -15px;
+            alignment: start;
+            if root.opened.can-restart: PushButton { text: "Restart"; weight: Weight.quiet; enabled: !root.opened.busy; clicked => { root.act(Action.restart); } }
+            if root.opened.can-force-stop: PushButton { text: "Force stop"; weight: Weight.quiet; enabled: !root.opened.busy; clicked => { root.act(Action.force-stop); } }
+            if root.opened.can-edit: PushButton { text: "Edit"; weight: Weight.quiet; enabled: !root.opened.busy; clicked => { root.act(Action.edit); } }
+            if root.opened.can-open-folder: PushButton { text: "Open folder"; weight: Weight.quiet; clicked => { root.act(Action.open-folder); } }
+            if root.opened.can-open-log: PushButton { text: "Open log"; weight: Weight.quiet; clicked => { root.act(Action.open-log); } }
         }
     }
 }

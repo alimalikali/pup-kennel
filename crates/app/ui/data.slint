@@ -33,6 +33,22 @@ export struct Entry {
     busy: bool,
 }
 
+// What the open row shows below its line.
+export struct Opened {
+    // The key of the project. Empty when no row is open.
+    key: string,
+    // Whether its output comes to Kennel, the last lines of it, and why there are none.
+    prints-here: bool,
+    output: string,
+    note: string,
+    can-restart: bool,
+    can-force-stop: bool,
+    can-edit: bool,
+    can-open-folder: bool,
+    can-open-log: bool,
+    busy: bool,
+}
+
 // An answer to what is typed in the search box.
 export struct Found {
     title: string,

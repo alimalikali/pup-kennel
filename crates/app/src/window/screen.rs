@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     messages::{Event, Request},
-    ui::{AppWindow, Entry, FormView, Found, MemoryPart, PortItem, Reading, Theme, Trouble},
+    ui::{AppWindow, Entry, FormView, Found, MemoryPart, Opened, PortItem, Reading, Theme, Trouble},
 };
 
 /// Something people do in the window, as a change of what it knows.
@@ -112,6 +112,7 @@ impl Screen {
             mood,
             readings,
             projects,
+            opened,
             left_running,
             stop_all,
             others,
@@ -133,6 +134,7 @@ impl Screen {
         self.lists.readings.show(readings, |reading| reading.name.clone());
         self.app.set_no_projects(projects.is_empty() && self.has_looked());
         self.lists.projects.show(projects, |entry| entry.key.clone());
+        self.draw_opened(opened);
         self.lists.left_running.show(left_running, |entry| entry.key.clone());
         self.app.set_stop_all(stop_all.into());
         self.lists.others.show(others, |entry| entry.key.clone());
@@ -150,6 +152,13 @@ impl Screen {
         let texts = |texts: Vec<String>| texts.into_iter().map(SharedString::from).collect();
         self.lists.form_commands.show(texts(form_commands), SharedString::clone);
         self.lists.sleep_choices.show(texts(sleep_choices), SharedString::clone);
+    }
+
+    fn draw_opened(&self, opened: Opened) {
+        if !opened.output.is_empty() {
+            self.find_code_font();
+        }
+        self.app.set_opened(opened);
     }
 
     fn draw_trouble(&self, trouble: Trouble) {
@@ -220,6 +229,7 @@ impl Screen {
             }
         });
         app.on_act_on_project(on!(self, |key, action| |state| state.act_on_project(&key, action)));
+        app.on_toggle_project(on!(self, |key| |state| state.toggle_project(&key)));
         app.on_act_on_server(on!(self, |key, action| |state| state.act_on_server(&key, action)));
         app.on_stop_all_left_running(on!(self, || State::stop_all_left_running));
         app.on_toggle_panel_icon(on!(self, || State::toggle_panel_icon));

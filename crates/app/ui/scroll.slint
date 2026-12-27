@@ -73,7 +73,8 @@ export component ScrollPage inherits Rectangle {
             if (top < 12px) {
                 area.content-y = min(0px, area.content-y + 12px - top);
             } else if (top + Reveal.height > root.height - 12px) {
-                area.content-y -= top + Reveal.height - root.height + 12px;
+                // Of something taller than the page, its beginning.
+                area.content-y -= min(top - 12px, top + Reveal.height - root.height + 12px);
             }
         }
     }

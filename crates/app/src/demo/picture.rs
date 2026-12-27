@@ -23,7 +23,7 @@ use slint::{
 
 use super::{
     laptop::{Data, Laptop},
-    worker::{failure, suggestion},
+    worker::{failure, log, suggestion},
 };
 use crate::{
     messages::{Event, Outcome, Task},
@@ -142,6 +142,12 @@ fn show(screen: &Screen, thing: &str) -> Result<(), String> {
         "done" => {
             let task = Task::ClosePort { port: port(3000), sure: false };
             screen.hear(Event::Ended(task, Outcome::Done(Some("Port 3000 is free".into()))));
+            screen.draw();
+        }
+        "log" => {
+            let id = ProjectId::from_name("Ledgerly");
+            screen.app.invoke_toggle_project(id.as_str().into());
+            screen.hear(Event::Log(id.clone(), log(&id, 70)));
             screen.draw();
         }
         "search" => {

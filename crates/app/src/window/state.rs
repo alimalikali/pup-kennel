@@ -14,7 +14,7 @@ use crate::{
         readings::{History, readings},
         search::{Does, answers},
     },
-    ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, PortItem, Reading, Trouble},
+    ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, Opened, PortItem, Reading, Trouble},
 };
 
 /// What the window should do after something happened.
@@ -35,6 +35,7 @@ pub struct View {
     pub mood: ui::Mood,
     pub readings: Vec<Reading>,
     pub projects: Vec<Entry>,
+    pub opened: Opened,
     pub left_running: Vec<Entry>,
     pub stop_all: String,
     pub others: Vec<Entry>,
@@ -68,6 +69,9 @@ pub struct State {
     search: SearchBox,
     form: Option<Form>,
     notices: Notices,
+    /// The project whose row is open, and what it printed last.
+    open: Option<ProjectId>,
+    log: Vec<String>,
     /// What the worker was told last.
     pace: Option<Pace>,
 }
@@ -90,6 +94,14 @@ impl State {
                 self.history.note(&overview.machine);
                 self.notices.looked(None);
                 self.overview = Some(*overview);
+                if self.open.as_ref().is_some_and(|id| self.view_of(id).is_none()) {
+                    effects = self.close_row();
+                }
+            }
+            Event::Log(id, lines) => {
+                if self.open.as_ref() == Some(&id) {
+                    self.log = lines;
+                }
             }
             Event::LookFailed(problem) => self.notices.looked(Some(&problem)),
             Event::Began(task) => {
@@ -132,10 +144,10 @@ impl State {
         if self.form.is_some() {
             return self.close_form();
         }
-        if self.search.typed().is_empty() {
-            return self.close_trouble();
+        if !self.search.typed().is_empty() {
+            return self.look_for("");
         }
-        self.look_for("")
+        if self.notices.close() { Vec::new() } else { self.close_row() }
     }
 
     /// Somebody wants to add a folder.
@@ -222,8 +234,25 @@ impl State {
                 self.form = Some(form);
                 effects
             }
-            Action::OpenLog | Action::Save => Vec::new(),
+            Action::OpenLog => vec![Effect::Ask(Request::OpenLog(id))],
+            Action::Save => Vec::new(),
         }
+    }
+
+    /// Somebody clicked the row of a project. Only one row is open at a time.
+    pub fn toggle_project(&mut self, key: &str) -> Vec<Effect> {
+        let id = self.project_id(key);
+        if id.is_none() || id == self.open {
+            return self.close_row();
+        }
+        self.log.clear();
+        self.open.clone_from(&id);
+        vec![Effect::Ask(Request::FollowLog(id))]
+    }
+
+    fn close_row(&mut self) -> Vec<Effect> {
+        self.log.clear();
+        self.open.take().map(|_| Effect::Ask(Request::FollowLog(None))).into_iter().collect()
     }
 
     /// Somebody pressed a button of a dev server outside Kennel.
@@ -361,6 +390,12 @@ impl State {
             },
             readings: readings(&overview.machine, &self.history),
             projects: entries::projects(overview, &self.running, &self.home),
+            opened: self
+                .open
+                .as_ref()
+                .and_then(|id| self.view_of(id))
+                .map(|view| entries::opened(view, &self.running, &self.log))
+                .unwrap_or_default(),
             stop_all: match left_running.len() {
                 0 | 1 => String::new(),
                 2 => "Stop both".to_owned(),
@@ -517,6 +552,33 @@ mod tests {
         assert_eq!(state.view().trouble.message, "No", "it stays until somebody closes it");
         state.escape();
         assert_eq!(state.view().trouble.message, "");
+    }
+
+    #[test]
+    fn follows_the_output_of_the_one_row_that_is_open() {
+        let follow = |id| [Effect::Ask(Request::FollowLog(id))];
+        let mut state = state();
+        assert_eq!(state.toggle_project("ledgerly"), follow(Some(id("ledgerly"))));
+        state.hear(Event::Log(id("portfolio"), vec!["not this".into()]));
+        state.hear(Event::Log(id("ledgerly"), vec!["ready".into()]));
+        assert_eq!(
+            (state.view().opened.key.as_str(), state.view().opened.output.as_str()),
+            ("ledgerly", "ready")
+        );
+
+        assert_eq!(state.toggle_project("portfolio"), follow(Some(id("portfolio"))));
+        assert_eq!(state.view().opened.output, "", "the lines of the other project are gone");
+        assert_eq!(state.toggle_project("portfolio"), follow(None));
+        assert_eq!(state.view().opened, Opened::default());
+
+        state.toggle_project("ledgerly");
+        assert_eq!(state.escape(), follow(None));
+        assert_eq!(state.escape(), []);
+
+        state.toggle_project("ledgerly");
+        let mut overview = demo_overview();
+        overview.projects.remove(0);
+        assert_eq!(state.hear(Event::Looked(Box::new(overview))), follow(None), "the project was removed");
     }
 
     #[test]
