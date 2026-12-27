@@ -1,10 +1,10 @@
 //! What comes from the window system: the first size, keys that work everywhere, and whether somebody looks at
 //! the window.
 
-use std::{env, rc::Rc};
+use std::{env, rc::Rc, time::Duration};
 
 use slint::{
-    ComponentHandle as _, LogicalSize, PhysicalSize, PlatformError,
+    ComponentHandle as _, LogicalSize, PhysicalSize, PlatformError, Timer,
     winit_030::{
         EventResult, WinitWindowAccessor as _,
         winit::{
@@ -24,6 +24,9 @@ const PANEL_AND_TITLE: f32 = 88.0;
 
 /// Left free beside a window that is as wide as the screen.
 const BESIDE: f32 = 32.0;
+
+/// A desktop that puts a window in front does it faster than this.
+const SOON: Duration = Duration::from_millis(250);
 
 /// A key that does the same wherever the keyboard focus is, also when nothing has it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,9 +155,25 @@ pub fn raise(app: &AppWindow) -> Result<(), PlatformError> {
         // Wayland is the one that doesn't tell this. There no app can raise itself, so it asks for attention.
         if window.is_minimized().is_none() {
             window.request_user_attention(Some(UserAttentionType::Informational));
+        } else {
+            let app = app.as_weak();
+            Timer::single_shot(SOON, move || {
+                if let Some(app) = app.upgrade() {
+                    bring_here(&app);
+                }
+            });
         }
     });
     Ok(())
+}
+
+/// A window on another workspace stays there, and Cinnamon only marks it. But a window that opens comes to the
+/// workspace that the person looks at.
+fn bring_here(app: &AppWindow) {
+    if app.window().is_visible() && !has_focus(app) {
+        // It fails only when the connection to the screen is lost, and then the app ends anyway.
+        let _ = app.hide().and_then(|()| app.show());
+    }
 }
 
 #[cfg(test)]
