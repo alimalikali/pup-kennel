@@ -429,11 +429,33 @@ fn forces_on_a_busy_laptop(desk: &Desk) {
         desk.supervisor.sleep(&id).unwrap();
         slowest = slowest.max(timed(|| desk.supervisor.stop(&id, Stop::Now).unwrap()).1);
     }
+    check_quick(true, slowest, format!("asleep, Now takes at most {slowest:?} in 5 tries"));
+    // Somebody else wakes it, or puts it to sleep, at the same moment.
+    for wakes in [true, false] {
+        let mut slowest = Duration::ZERO;
+        let mut answers = Vec::new();
+        for delay in [0, 200, 400, 800, 1600].map(Duration::from_micros) {
+            let id = desk.start("patient", command);
+            if wakes {
+                desk.supervisor.sleep(&id).unwrap();
+            }
+            let (answer, took) = thread::scope(|scope| {
+                scope.spawn(|| desk.supervisor.stop(&id, Stop::Now).unwrap());
+                thread::sleep(delay);
+                timed(|| if wakes { desk.supervisor.wake(&id) } else { desk.supervisor.sleep(&id) })
+            });
+            slowest = slowest.max(took);
+            answers.push(answer);
+        }
+        let fine =
+            answers.iter().all(|answer| matches!(answer, Ok(()) | Err(SupervisorError::NotRunning(_))));
+        let call = if wakes { "wake" } else { "sleep" };
+        check_quick(fine, slowest, format!("and {call} meanwhile takes at most {slowest:?}: {answers:?}"));
+    }
     for child in &mut work {
         child.kill().unwrap();
         child.wait().unwrap();
     }
-    check_quick(true, slowest, format!("asleep, Now takes at most {slowest:?} in 5 tries"));
 }
 
 /// The process of the watcher, as systemd knows it.

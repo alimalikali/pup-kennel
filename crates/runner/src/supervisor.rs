@@ -85,6 +85,12 @@ impl SystemdSupervisor {
         pids.map(|pids| !pids.is_empty()).map_err(|error| self.unreadable(error))
     }
 
+    /// Whether systemd still looks after a unit. It removes the folder when it knows that the last
+    /// process has ended.
+    fn is_there(&self, unit: &str) -> bool {
+        !matches!(self.cgroups.folder(unit), Ok(None))
+    }
+
     fn unreadable(&self, source: io::Error) -> SupervisorError {
         SupervisorError::File { path: self.cgroups.slice().to_owned(), source }
     }
@@ -121,7 +127,8 @@ impl SystemdSupervisor {
     /// Freeze a project and make sure that it worked.
     fn freeze(&self, bus: &Bus, project: &ProjectId) -> Result<(), SupervisorError> {
         let unit = names::unit_of(project);
-        patiently(|| bus.freeze(&unit)).map_err(|refusal| explain(refusal, "freeze", project))?;
+        let asked = patiently(|| bus.freeze(&unit, || self.is_there(&unit)));
+        asked.map_err(|refusal| explain(refusal, "freeze", project))?;
         self.wait_for(project, Rest::Asleep, "fall asleep")
     }
 
@@ -215,8 +222,7 @@ impl Supervisor for SystemdSupervisor {
         let start = Instant::now();
         let (limit, asked) = match how {
             Stop::Gently => (GENTLY, bus.stop(&unit, GENTLY)),
-            // Sleeping processes end too. Don't wake them for it: systemd may never answer when a
-            // project ends before it is awake.
+            // Sleeping processes end too, there is no need to wake them.
             Stop::Now => (FORCED, bus.kill(&unit)),
         };
         match asked {
@@ -224,8 +230,7 @@ impl Supervisor for SystemdSupervisor {
             Ok(()) | Err(Refusal::NoUnit) => {}
             Err(refusal) => return Err(explain(refusal, "stop", project)),
         }
-        // systemd removes the folder when it knows that the last process has ended.
-        while self.cgroups.folder(&unit).map_err(|error| self.unreadable(error))?.is_some() {
+        while self.is_there(&unit) {
             if start.elapsed() >= limit {
                 return Err(SupervisorError::TimedOut {
                     action: "stop",
@@ -266,7 +271,8 @@ impl Supervisor for SystemdSupervisor {
         }
         let bus = self.bus()?;
         let unit = names::unit_of(project);
-        patiently(|| bus.thaw(&unit)).map_err(|refusal| explain(refusal, "wake", project))?;
+        let asked = patiently(|| bus.thaw(&unit, || self.is_there(&unit)));
+        asked.map_err(|refusal| explain(refusal, "wake", project))?;
         self.wait_for(project, Rest::Awake, "wake up")
     }
 

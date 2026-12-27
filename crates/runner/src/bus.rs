@@ -7,7 +7,10 @@ use std::{
     os::unix::net::UnixStream,
     path::Path,
     pin::Pin,
-    sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        mpsc::{self, RecvTimeoutError},
+    },
     thread,
     time::Duration,
 };
@@ -27,6 +30,9 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 
 /// How long systemd may take to answer. It needs a few milliseconds, unless something is broken.
 pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// How often to look whether an answer can still come.
+const LOOK: Duration = Duration::from_millis(5);
 
 /// Settings of a unit, by their names in systemd.
 pub type Properties<'p> = Vec<(&'static str, Variant<'p>)>;
@@ -149,14 +155,40 @@ impl Bus {
         self.manager("ResetFailedUnit", &unit).map(drop)
     }
 
-    /// Stop the processes of a unit where they are. Returns when all of them have stopped.
-    pub fn freeze(&self, unit: &str) -> Result<(), Refusal> {
-        self.manager("FreezeUnit", &unit).map(drop)
+    /// Stop the processes of a unit where they are. Returns when all of them have stopped, or when
+    /// `is_there` says that the unit is gone.
+    pub fn freeze(&self, unit: &str, is_there: impl Fn() -> bool) -> Result<(), Refusal> {
+        self.ask_while("FreezeUnit", unit, is_there)
     }
 
-    /// Let the processes of a frozen unit go on.
-    pub fn thaw(&self, unit: &str) -> Result<(), Refusal> {
-        self.manager("ThawUnit", &unit).map(drop)
+    /// Let the processes of a frozen unit go on, as long as it is there.
+    pub fn thaw(&self, unit: &str, is_there: impl Fn() -> bool) -> Result<(), Refusal> {
+        self.ask_while("ThawUnit", unit, is_there)
+    }
+
+    /// Ask for something that systemd may never answer. It waits for the kernel to say that the
+    /// processes stopped or went on, and forgets who asked when the unit ends before that.
+    fn ask_while(
+        &self,
+        member: &'static str,
+        unit: &str,
+        is_there: impl Fn() -> bool,
+    ) -> Result<(), Refusal> {
+        let (connection, unit) = (self.connection.clone(), unit.to_owned());
+        let (sender, receiver) = mpsc::channel();
+        let ask = move || {
+            let call = connection.call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), member, &unit);
+            // Nobody listens any more when the unit is gone.
+            let _ = sender.send(block_on(call));
+        };
+        thread::Builder::new().name("systemd-answer".into()).spawn(ask).map_err(zbus::Error::from)?;
+        loop {
+            match receiver.recv_timeout(LOOK) {
+                Ok(answer) => return Ok(answer.map(drop)?),
+                Err(RecvTimeoutError::Timeout) if is_there() => {}
+                Err(_) => return Err(Refusal::NoUnit),
+            }
+        }
     }
 
     /// The units that match and that ended badly.
