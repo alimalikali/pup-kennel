@@ -66,8 +66,10 @@ pub struct State {
     pub snapshot: Snapshot,
     /// Command lines and folders.
     pub details: HashMap<ProcessKey, ProcessDetails>,
-    /// Visitors per port.
+    /// Visitors per port, from outside the project that listens there.
     pub visitors: BTreeMap<Port, u32>,
+    /// Connections per port that come from the same cgroup as the port.
+    pub from_inside: BTreeMap<Port, u32>,
     /// Projects somebody tries to reach.
     pub knocking: Vec<ProjectId>,
     /// Projects that the sensor looks after now.
@@ -162,6 +164,7 @@ impl Default for FakeLinux {
             snapshot,
             details: HashMap::new(),
             visitors: BTreeMap::new(),
+            from_inside: BTreeMap::new(),
             knocking: Vec::new(),
             attended: Vec::new(),
             units: Vec::new(),
@@ -410,9 +413,23 @@ impl Probe for FakeProbe {
     }
 
     fn visitors(&self, ports: &[Port]) -> Result<BTreeMap<Port, u32>, ProbeError> {
+        self.visitors_from_outside(ports, &[])
+    }
+
+    fn visitors_from_outside(
+        &self,
+        ports: &[Port],
+        cgroup_ids: &[u64],
+    ) -> Result<BTreeMap<Port, u32>, ProbeError> {
         let mut state = self.linux.state();
         state.ask_kernel("visitors")?;
-        Ok(ports.iter().map(|&port| (port, state.visitors.get(&port).copied().unwrap_or(0))).collect())
+        let count = |port: &Port| {
+            let mut listeners = state.snapshot.listeners.iter().filter(|listener| listener.port == *port);
+            let is_left_out = listeners.any(|listener| cgroup_ids.contains(&listener.cgroup_id));
+            let from_inside = state.from_inside.get(port).filter(|_| !is_left_out);
+            state.visitors.get(port).copied().unwrap_or(0) + from_inside.copied().unwrap_or(0)
+        };
+        Ok(ports.iter().map(|port| (*port, count(port))).collect())
     }
 }
 

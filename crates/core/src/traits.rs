@@ -26,6 +26,17 @@ pub trait Probe: Send {
 
     /// How many visitors are connected to each of these ports now. Ports without visitors are 0.
     fn visitors(&self, ports: &[Port]) -> Result<BTreeMap<Port, u32>, ProbeError>;
+
+    /// The same, without what goes on inside these cgroups: a connection with both ends in the same one, such
+    /// as from a front end to its own API. Where that can't be told, everybody counts.
+    fn visitors_from_outside(
+        &self,
+        ports: &[Port],
+        cgroup_ids: &[u64],
+    ) -> Result<BTreeMap<Port, u32>, ProbeError> {
+        let _ = cgroup_ids;
+        self.visitors(ports)
+    }
 }
 
 /// The kernel did not answer a question it should answer for every user.
