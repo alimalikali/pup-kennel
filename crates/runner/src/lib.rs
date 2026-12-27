@@ -1,1 +1,5 @@
-//! Placeholder.
+//! Runs projects as systemd user services, without root and without a daemon, and ends processes that
+//! Kennel did not start.
+
+mod cgroup;
+mod names;
