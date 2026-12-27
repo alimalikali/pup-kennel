@@ -27,6 +27,12 @@ pub struct Room {
 }
 
 impl Room {
+    /// No file ever stays open.
+    pub fn none() -> Self {
+        // The helper is asked at the third look, and that one is over.
+        Self { looks: u8::MAX, ..Self::default() }
+    }
+
     /// Call this at the start of each look, with any open file. It never waits.
     pub fn prepare(&mut self, file: &OwnedFd) {
         self.looks = self.looks.saturating_add(1);
@@ -72,5 +78,15 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         assert!(looks > 2 && room.files >= 100, "{looks} looks, {} files", room.files);
+    }
+
+    #[test]
+    fn is_never_asked_for_when_looks_are_rare() {
+        let file = File::open("/dev/null").unwrap().into();
+        let mut room = Room::none();
+        for _ in 0..1000 {
+            room.prepare(&file);
+        }
+        assert!(room.helper.is_none() && room.files == 0);
     }
 }

@@ -72,7 +72,7 @@ fn open() -> Result<(), Box<dyn Error>> {
         ProjectStore::new(&paths.store),
         Arc::clone(&supervisor),
         Arc::new(PidfdTerminator),
-        Box::new(KernelProbe::new()?),
+        Box::new(KernelProbe::new()?.for_rare_looks()),
         Box::new(SystemClock::default()),
         uid,
         home.clone(),

@@ -60,6 +60,15 @@ impl KernelProbe {
         Self::with_roots(Roots { proc: "/proc".into(), sys: "/sys".into(), home })
     }
 
+    /// For looks that come now and then, such as those of a task. It keeps no files open in between, so a
+    /// program can have it beside the probe that looks every second. Two of those would use up all the files
+    /// that Linux lets a program open, which are usually 1024.
+    #[must_use]
+    pub fn for_rare_looks(mut self) -> Self {
+        self.processes.keep_nothing_open();
+        self
+    }
+
     fn with_roots(roots: Roots) -> Result<Self, ProbeError> {
         let failed = |source| ProbeError { what: PROCESSES, source };
         let snapshot = Snapshot {
