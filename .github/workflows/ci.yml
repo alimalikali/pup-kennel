@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Both make a build from nothing faster and the cache smaller.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Install libraries and tools
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet --no-install-recommends \
+            dbus-daemon dbus-user-session desktop-file-utils fish ksh libfontconfig-dev lintian python3-venv zsh
+
+      - name: Start a systemd for this user
+        run: |
+          sudo loginctl enable-linger "$USER"
+          runtime=/run/user/$(id -u)
+          for _ in $(seq 60); do [ -S "$runtime/bus" ] && break; sleep 0.5; done
+          XDG_RUNTIME_DIR=$runtime systemctl --user list-units --quiet > /dev/null
+          echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+
+      - name: Find the version of Rust
+        id: rust
+        run: echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: cargo-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'packaging/tools.txt') }}
+          restore-keys: cargo-${{ steps.rust.outputs.version }}-
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+      - name: Tests
+        run: |
+          cargo test --locked --workspace --all-features
+          python3 -m unittest discover -s packaging
+
+      - name: Package
+        run: |
+          packaging/build-deb.sh
+          packaging/check-deb.sh dist/*.deb
+
+      - name: Tests with the real programs
+        if: hashFiles('tests/e2e/run.sh') != ''
+        run: tests/e2e/run.sh target/x86_64-unknown-linux-gnu/release
+
+      # Branches can read what main saved, but main can't read what they save.
+      - name: Leave out what every run builds again
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf target/package/root target/*/build/kennel-* target/*/*/build/kennel-*
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

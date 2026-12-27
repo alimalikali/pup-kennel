@@ -1,0 +1,131 @@
+// What the Rust side hands to the window. Everything in here is ready to be drawn.
+
+// What a colour says.
+export enum Tone { quiet, awake, asleep, warning }
+
+// How a dog tag looks.
+export enum Metal { project, starting, asleep, off, stray, elsewhere }
+
+// What a button does to a project or a dev server.
+export enum Action { start, wake, open, sleep, stop, edit, save, restart, force-stop, open-folder, open-log }
+
+// A project, or a dev server outside Kennel, as one line of a list.
+export struct Entry {
+    key: string,
+    port: string,
+    metal: Metal,
+    name: string,
+    // The state line. Only its first words are coloured.
+    lead: string,
+    tone: Tone,
+    rest: string,
+    memory: string,
+    processor: string,
+    // Which buttons it has.
+    can-start: bool,
+    can-wake: bool,
+    can-open: bool,
+    can-sleep: bool,
+    can-edit: bool,
+    can-save: bool,
+    can-stop: bool,
+    // Something is being done to it, so its buttons are off.
+    busy: bool,
+}
+
+// What the open row shows below its line.
+export struct Opened {
+    // The key of the project. Empty when no row is open.
+    key: string,
+    // Whether its output comes to Kennel, the last lines of it, and why there are none.
+    prints-here: bool,
+    output: string,
+    note: string,
+    can-restart: bool,
+    can-force-stop: bool,
+    can-edit: bool,
+    can-open-folder: bool,
+    can-open-log: bool,
+    busy: bool,
+}
+
+// An answer to what is typed in the search box.
+export struct Found {
+    title: string,
+    detail: string,
+    // Pressing Enter does something.
+    acts: bool,
+    // It was pressed once, and asks for a second time.
+    asks: bool,
+    // The project it is about. Its buttons are beside the answer.
+    project: Entry,
+}
+
+// A line of the form.
+export enum Field { folder, name, command, port }
+
+// The form that adds or changes a project, without the texts somebody types.
+export struct FormView {
+    open: bool,
+    title: string,
+    // What the dog tag shows.
+    tag: string,
+    // Below the folder.
+    folder-note: string,
+    // What is wrong, next to the line it is about.
+    folder-problem: string,
+    name-problem: string,
+    command-problem: string,
+    port-problem: string,
+    // What is wrong with the whole.
+    problem: string,
+    // Which choice is taken, and why there is no choice.
+    sleep: int,
+    no-sleep: string,
+    // Beside the buttons.
+    note: string,
+    can-remove: bool,
+    asks-to-remove: bool,
+    busy: bool,
+    // Where the cursor belongs. It goes there whenever the number changes.
+    cursor: Field,
+    cursor-moves: int,
+}
+
+// Something that did not work. Without a message there is none.
+export struct Trouble {
+    message: string,
+    // The last lines of the output.
+    output: string,
+    // The name of the way out, if there is one.
+    offer: string,
+}
+
+// A number about the laptop.
+export struct Reading {
+    name: string,
+    value: string,
+    // The last minute as SVG path commands in a box of 64 x 18. Empty when there is no line.
+    line: string,
+}
+
+export struct PortItem {
+    port: string,
+    holder: string,
+    note: string,
+}
+
+// What a part of the memory belongs to.
+export enum Share { app, projects, system, free }
+
+export struct MemoryPart {
+    name: string,
+    size: string,
+    // Where it begins and how wide it is, both from 0 to 1.
+    start: float,
+    part: float,
+    kind: Share,
+}
+
+// How worried the sentence is.
+export enum Mood { calm, watch, strained }

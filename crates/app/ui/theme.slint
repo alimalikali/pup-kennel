@@ -1,0 +1,63 @@
+import "../../../assets/fonts/Barlow-Regular.ttf";
+import "../../../assets/fonts/Barlow-Medium.ttf";
+import "../../../assets/fonts/Barlow-SemiBold.ttf";
+import "../../../assets/fonts/PortTag-SemiBold.ttf";
+
+// The colours and sizes of the window.
+export global Theme {
+    out property <color> field: #17232e;
+    out property <color> well: #121c25;
+    out property <color> board: #203040;
+    out property <color> raised: #1b2a38;
+    out property <color> line: #2c3f50;
+    out property <color> edge: #435a6d;
+    // Around a key cap and around what lies over the page.
+    out property <color> rim: #3a5063;
+    // What is selected on a board.
+    out property <color> lifted: #2c4053;
+    out property <color> shadow: #0a1219cc;
+    // Over the page while something lies on it.
+    out property <color> veil: #0c141bb8;
+    out property <color> chalk: #eaf0f2;
+    out property <color> mist: #a3b5c1;
+    out property <color> brass: #edb63e;
+    out property <color> brass-ink: #2a1f05;
+    out property <color> meadow: #6cc9a1;
+    out property <color> meadow-ink: #08251a;
+    out property <color> dusk: #a9b2ee;
+    out property <color> dusk-ink: #161b3d;
+    out property <color> coral: #f0907b;
+    out property <color> coral-ink: #3a0f06;
+
+    out property <string> font: "Barlow";
+    // Digits of the same width, and nothing else.
+    out property <string> tag-font: "Port Tag";
+    // The one that the desktop uses for code.
+    in property <string> code-font;
+    out property <length> margin: 26px;
+    out property <duration> quick: 140ms;
+}
+
+// Where the keyboard focus went, so that the page can scroll to it.
+export global Reveal {
+    in-out property <length> y;
+    in-out property <length> height;
+    in-out property <int> count;
+
+    public function show(y: length, height: length) {
+        self.y = y;
+        self.height = height;
+        self.count += 1;
+    }
+}
+
+// Where the keyboard focus belongs after something that lay over the page is gone.
+export global Return {
+    // The key of the row, or the name of the button. Empty when the mouse was used.
+    in-out property <string> place;
+    in-out property <int> count;
+
+    public function go() {
+        self.count += 1;
+    }
+}

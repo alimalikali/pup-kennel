@@ -1,0 +1,81 @@
+import { Reveal, Theme } from "theme.slint";
+
+// A slim bar that shows where the page is and can be dragged.
+component ScrollBar inherits Rectangle {
+    in property <length> visible-height;
+    in property <length> content-height;
+    // 0 at the top, negative further down.
+    in-out property <length> content-y;
+
+    property <length> beyond: max(1px, content-height - visible-height);
+    property <length> thumb: max(36px, (root.height - 8px) * visible-height / max(1px, content-height));
+    property <length> track: max(1px, root.height - 8px - thumb);
+    property <length> grabbed-at;
+
+    width: 14px;
+    visible: content-height > visible-height + 1px;
+
+    handle := Rectangle {
+        x: 4px;
+        y: 4px + root.track * (-root.content-y / root.beyond);
+        width: 6px;
+        height: root.thumb;
+        border-radius: 3px;
+        background: touch.pressed || touch.has-hover ? Theme.edge : Theme.line;
+        animate background { duration: Theme.quick; }
+    }
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                if (self.mouse-y >= handle.y && self.mouse-y <= handle.y + handle.height) {
+                    root.grabbed-at = self.mouse-y - handle.y;
+                } else {
+                    root.grabbed-at = root.thumb / 2;
+                    root.scroll-to-mouse();
+                }
+            }
+        }
+        moved => { root.scroll-to-mouse(); }
+    }
+
+    function scroll-to-mouse() {
+        root.content-y = -root.beyond * clamp((touch.mouse-y - root.grabbed-at - 4px) / root.track, 0, 1);
+    }
+}
+
+// Scrolls what is in it, and goes along with the keyboard focus.
+export component ScrollPage inherits Rectangle {
+    // Something else lies over it and has the focus.
+    in property <bool> is-covered;
+
+    public function scroll-to-end() {
+        area.content-y = min(0px, area.height - area.content-height);
+    }
+
+    area := Flickable {
+        mouse-drag-pan-enabled: false;
+        @children
+    }
+
+    ScrollBar {
+        x: root.width - self.width;
+        height: root.height;
+        visible-height: area.height;
+        content-height: area.content-height;
+        content-y <=> area.content-y;
+    }
+
+    property <int> revealed: Reveal.count;
+    changed revealed => {
+        if (!root.is-covered) {
+            let top = Reveal.y - root.absolute-position.y;
+            if (top < 12px) {
+                area.content-y = min(0px, area.content-y + 12px - top);
+            } else if (top + Reveal.height > root.height - 12px) {
+                // Of something taller than the page, its beginning.
+                area.content-y -= min(top - 12px, top + Reveal.height - root.height + 12px);
+            }
+        }
+    }
+}

@@ -1,0 +1,72 @@
+name: Release
+
+# A tag such as v0.1.0 makes a draft of the release. Started by hand, it only builds the package.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the tag with Cargo.toml
+        if: github.ref_type == 'tag'
+        run: |
+          grep --quiet --line-regexp --fixed-strings "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || {
+            echo "::error::The tag $GITHUB_REF_NAME does not name the version in Cargo.toml"
+            exit 1
+          }
+
+      - name: Install libraries and tools
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet --no-install-recommends \
+            desktop-file-utils libfontconfig-dev lintian python3-venv
+
+      - name: Build
+        run: |
+          packaging/build-deb.sh
+          packaging/check-deb.sh dist/*.deb
+          version=$(dpkg-deb --field dist/*.deb Version)
+          grep --quiet --line-regexp --fixed-strings "version = \"$version\"" Cargo.toml
+          cd dist
+          sha256sum ./*.deb | sed 's, \./, ,' | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+
+      - name: Make the draft
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          { echo "SHA-256:"; echo '```'; cat SHA256SUMS; echo '```'; } > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Pup Kennel ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md ./*.deb SHA256SUMS

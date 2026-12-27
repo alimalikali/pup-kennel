@@ -1,0 +1,94 @@
+use std::time::Duration;
+
+use super::{look::Look, ports::main_first};
+use crate::{Port, PortRow, Project, ProjectState, ProjectView, Stray, Unit};
+
+/// A project without a saved port counts as awake after this time. Until then it may still end with an
+/// error.
+const SETTLED_AFTER: Duration = Duration::from_secs(3);
+
+/// What every saved project is doing.
+pub fn views(look: &Look<'_>, strays: &[Stray], rows: &[PortRow]) -> Vec<ProjectView> {
+    look.facts
+        .projects
+        .iter()
+        .map(|project| {
+            let unit = look.facts.units.iter().find(|unit| unit.project == project.id);
+            let stray = strays.iter().find(|stray| stray.saved_as.as_ref() == Some(&project.id));
+            match (unit, stray) {
+                (Some(unit), _) => running(look, project, unit),
+                (None, Some(stray)) => elsewhere(project, stray),
+                (None, None) => stopped(look, project, rows),
+            }
+        })
+        .collect()
+}
+
+fn running(look: &Look<'_>, project: &Project, unit: &Unit) -> ProjectView {
+    let is_own = |listener| look.unit_behind(listener).is_some_and(|owner| owner.project == unit.project);
+    let listeners = look.listeners().iter();
+    let mut ports: Vec<Port> =
+        listeners.filter(|listener| is_own(listener)).map(|listener| listener.port).collect();
+    let by_containers = project.port.filter(|&port| {
+        project.uses_containers() && look.listeners().iter().any(|listener| listener.port == port)
+    });
+    ports.extend(by_containers);
+    main_first(&mut ports, project.port, &project.command);
+    let taken_at = look.facts.probe.snapshot().taken_at;
+    let places = unit.pids.iter().filter_map(|&pid| look.tree.place(pid));
+    let since = places.map(|place| look.at(place).started_at).min().unwrap_or(taken_at);
+    let is_settled = taken_at.duration_since(since).unwrap_or_default() >= SETTLED_AFTER;
+    let is_open = if project.uses_containers() && project.port.is_some() {
+        by_containers.is_some()
+    } else {
+        !ports.is_empty() || (project.port.is_none() && is_settled)
+    };
+    let state = match (unit.frozen, is_open) {
+        (true, _) => ProjectState::Asleep,
+        (false, true) => ProjectState::Awake,
+        (false, false) => ProjectState::Starting,
+    };
+    ProjectView {
+        project: project.clone(),
+        state,
+        ports,
+        since: Some(since),
+        cpu: look.facts.unit_cpu.get(&project.id).copied().unwrap_or(0.0),
+        memory: unit.memory,
+        swapped: unit.swapped,
+        port_taken_by: None,
+    }
+}
+
+fn elsewhere(project: &Project, stray: &Stray) -> ProjectView {
+    ProjectView {
+        project: project.clone(),
+        state: ProjectState::Elsewhere(stray.origin.clone()),
+        ports: stray.ports.clone(),
+        since: Some(stray.since),
+        cpu: stray.cpu,
+        memory: stray.memory,
+        swapped: 0,
+        port_taken_by: None,
+    }
+}
+
+fn stopped(look: &Look<'_>, project: &Project, rows: &[PortRow]) -> ProjectView {
+    let failure = look.facts.failures.iter().find(|exit| exit.project == project.id);
+    let state = match failure {
+        _ if !look.facts.folders.exists(&project.dir) => ProjectState::FolderMissing,
+        Some(exit) => ProjectState::Failed(exit.reason.clone()),
+        None => ProjectState::Off,
+    };
+    let taken = rows.iter().find(|row| Some(row.port) == project.port);
+    ProjectView {
+        project: project.clone(),
+        state,
+        ports: Vec::new(),
+        since: None,
+        cpu: 0.0,
+        memory: 0,
+        swapped: 0,
+        port_taken_by: taken.map(|row| row.holder.clone()),
+    }
+}

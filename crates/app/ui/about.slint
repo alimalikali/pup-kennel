@@ -1,0 +1,101 @@
+import { AboutSlint } from "std-widgets.slint";
+import { PushButton } from "parts.slint";
+import { Theme } from "theme.slint";
+
+// What this program is and what it is made of. It lies over the page.
+export component About inherits Rectangle {
+    in property <string> version;
+    callback close;
+
+    background: Theme.veil;
+    accessible-role: region;
+    accessible-label: "About Pup Kennel";
+    init => { close-button.take-focus(); }
+
+    TouchArea {
+        clicked => { root.close(); }
+        scroll-event(event) => { accept }
+    }
+
+    // Tab stays here, on the only button.
+    FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                close-button.take-focus();
+            }
+        }
+    }
+
+    Rectangle {
+        width: 460px;
+        height: lines.preferred-height;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.rim;
+        background: Theme.field;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: Theme.shadow;
+
+        TouchArea { }
+
+        lines := VerticalLayout {
+            padding: 26px;
+            spacing: 18px;
+
+            HorizontalLayout {
+                spacing: 18px;
+                Image {
+                    source: @image-url("../../../assets/icons/256.png");
+                    width: 64px;
+                    height: 64px;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text { text: "Pup Kennel"; color: Theme.chalk; font-size: 22px; font-weight: 500; }
+                    Text { text: "Version " + root.version; color: Theme.mist; font-size: 15px; }
+                }
+            }
+
+            Text {
+                text: "Shows what your laptop runs, and starts, sleeps and stops your projects in one click.";
+                color: Theme.chalk;
+                font-size: 16px;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "The typeface is Barlow by The Barlow Project Authors, under the SIL Open Font License 1.1.";
+                color: Theme.mist;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                // The badge has a margin of its own.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 96px;
+                    AboutSlint { x: -12px; width: 280px; }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    close-button := PushButton { text: "Close"; clicked => { root.close(); } }
+                }
+            }
+        }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                close-button.take-focus();
+            }
+        }
+    }
+}

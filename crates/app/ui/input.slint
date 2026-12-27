@@ -1,0 +1,69 @@
+import { Theme } from "theme.slint";
+
+// One line to type into. Longer texts move along with the cursor.
+export component LineInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <length> text-size: 16px;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    // Somebody typed or pasted.
+    callback edited(text: string);
+    // Sees every key before the text does.
+    callback pressed(event: KeyEvent) -> EventResult;
+
+    pressed(event) => { reject }
+
+    // Puts the cursor here. What is typed next replaces the text.
+    public function take-focus() {
+        input.focus();
+        input.select-all();
+    }
+
+    // Puts this text in. What is typed next replaces it.
+    public function type-in(text: string) {
+        input.text = text;
+        input.select-all();
+    }
+
+    clip: true;
+
+    Text {
+        x: 0;
+        height: parent.height;
+        text: input.text == "" && input.preedit-text == "" ? root.placeholder : "";
+        color: Theme.mist;
+        font-size: root.text-size;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    input := TextInput {
+        // Room for the cursor behind the last letter.
+        property <length> room: parent.width - 2px;
+        property <length> shift;
+
+        x: max(min(0px, self.room - self.width), min(0px, self.shift));
+        width: max(self.room, self.preferred-width);
+        height: parent.height;
+        enabled: root.enabled;
+        single-line: true;
+        color: Theme.chalk;
+        font-size: root.text-size;
+        vertical-alignment: center;
+        text-cursor-width: 1.5px;
+        selection-background-color: Theme.edge;
+        selection-foreground-color: Theme.chalk;
+        accessible-role: none;
+
+        edited => { root.edited(self.text); }
+        key-pressed(event) => { root.pressed(event) }
+        cursor-position-changed(cursor) => {
+            if (cursor.x + self.shift < 0px) {
+                self.shift = -cursor.x;
+            } else if (cursor.x + self.shift > self.room) {
+                self.shift = self.room - cursor.x;
+            }
+        }
+    }
+}

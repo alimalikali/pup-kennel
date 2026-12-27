@@ -1,0 +1,292 @@
+import { Action, Entry, Opened, Tone } from "data.slint";
+import { FocusRing, Hairline, PushButton, Tag, Weight } from "parts.slint";
+import { Return, Reveal, Theme } from "theme.slint";
+
+// One of the buttons of a project or a dev server.
+component ActionButton inherits PushButton {
+    in property <Action> action;
+    // What it is about, for people who hear the buttons one by one.
+    in property <string> of;
+    callback act(action: Action, by-keyboard: bool);
+    label: root.of == "" ? root.text : root.text + " " + root.of;
+    clicked => { root.act(root.action, root.has-focus); }
+}
+
+// The buttons of a project or a dev server.
+export component Actions inherits HorizontalLayout {
+    in property <Entry> entry;
+    in property <bool> on-board;
+    callback act(action: Action, by-keyboard: bool);
+
+    property <bool> enabled: !root.entry.busy;
+
+    alignment: end;
+    spacing: 8px;
+
+    if root.entry.can-start: ActionButton { text: "Start"; action: Action.start; weight: Weight.go; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-wake: ActionButton { text: "Wake"; action: Action.wake; weight: Weight.wake; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-open: ActionButton { text: "Open"; action: Action.open; on-board: root.on-board; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-sleep: ActionButton { text: "Sleep"; action: Action.sleep; on-board: root.on-board; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-edit: ActionButton { text: "Edit"; action: Action.edit; on-board: root.on-board; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-save: ActionButton { text: "Save as project"; action: Action.save; on-board: root.on-board; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-stop: ActionButton { text: "Stop"; action: Action.stop; on-board: root.on-board; of: root.entry.name; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+}
+
+// Two texts that read as one. The first one is brighter or coloured.
+component TwoTone inherits HorizontalLayout {
+    in property <string> lead;
+    in property <color> lead-color: Theme.chalk;
+    in property <int> lead-weight: 400;
+    in property <string> rest;
+    in property <length> size: 15px;
+
+    Text {
+        text: root.lead;
+        color: root.lead-color;
+        font-size: root.size;
+        font-weight: root.lead-weight;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 0;
+        accessible-role: none;
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+        // The first text is rounded up to whole pixels, which would leave a gap in front of a comma.
+        Text {
+            x: -1px;
+            width: parent.width + 1px;
+            height: parent.height;
+            text: root.rest;
+            color: Theme.mist;
+            font-size: root.size;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+// A project or a dev server.
+export component EntryLine inherits Rectangle {
+    in property <Entry> entry;
+    // Narrow windows show the two numbers below each other.
+    in property <bool> narrow;
+    // Whether a click opens it.
+    in property <bool> opens;
+    in property <bool> is-open;
+    callback act(Action);
+    callback toggled;
+
+    height: 57px;
+
+    // Nearly nothing, just enough to say that the row reacts.
+    Rectangle {
+        x: -10px;
+        width: parent.width + 20px;
+        y: 2px;
+        height: parent.height - 3px;
+        border-radius: 7px;
+        background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
+        animate background { duration: Theme.quick; }
+    }
+
+    Hairline { y: 0; }
+
+    touch := TouchArea {
+        enabled: root.opens;
+        mouse-cursor: root.opens ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.toggled(); }
+    }
+
+    scope := FocusScope {
+        x: -6px;
+        y: 6px;
+        width: parent.width + 12px;
+        height: 46px;
+        focus-on-click: false;
+        focus-on-tab-navigation: root.opens;
+        accessible-role: list-item;
+        accessible-label: root.entry.name + (root.entry.port == "–" ? ", " : ", port " + root.entry.port + ", ")
+            + root.entry.lead + root.entry.rest;
+        accessible-expandable: root.opens;
+        accessible-expanded: root.is-open;
+        accessible-action-default => { root.toggled(); }
+        key-pressed(event) => {
+            if (root.opens && (event.text == Key.Return || event.text == " ")) {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.show(root.absolute-position.y, root.height);
+            }
+        }
+        property <int> returns: Return.count;
+        changed returns => {
+            if (Return.place == root.entry.key) {
+                self.focus();
+            }
+        }
+        if scope.has-focus: FocusRing { }
+    }
+
+    HorizontalLayout {
+        y: 3px;
+        height: 52px;
+
+        VerticalLayout {
+            width: root.narrow ? 96px : 104px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: start;
+                Tag { port: root.entry.port; metal: root.entry.metal; }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            padding-right: 16px;
+            Text {
+                text: root.entry.name;
+                color: Theme.chalk;
+                font-size: 18px;
+                font-weight: 500;
+                horizontal-alignment: left;
+                overflow: elide;
+                accessible-role: none;
+            }
+            TwoTone {
+                lead: root.entry.lead;
+                lead-color: root.entry.tone == Tone.awake ? Theme.meadow
+                    : root.entry.tone == Tone.asleep ? Theme.dusk
+                    : root.entry.tone == Tone.warning ? Theme.coral
+                    : Theme.mist;
+                rest: root.entry.rest;
+            }
+        }
+
+        if root.narrow: VerticalLayout {
+            width: 104px;
+            alignment: center;
+            Text {
+                text: root.entry.memory;
+                color: Theme.chalk;
+                font-size: 15.5px;
+                font-weight: 500;
+            }
+            Text {
+                text: root.entry.processor;
+                color: Theme.mist;
+                font-size: 15px;
+            }
+        }
+
+        if !root.narrow: TwoTone {
+            width: 190px;
+            lead: root.entry.memory;
+            lead-weight: 500;
+            rest: root.entry.memory == "" ? "" : ", " + root.entry.processor;
+            size: 15.5px;
+            accessible-role: text;
+            accessible-label: self.lead + self.rest;
+        }
+
+        VerticalLayout {
+            width: root.narrow ? 214px : 236px;
+            alignment: center;
+            Actions {
+                entry: root.entry;
+                act(action, by-keyboard) => {
+                    Return.place = by-keyboard ? root.entry.key : "";
+                    // The button is off from now on or gone soon, and the row is not.
+                    if (by-keyboard && action != Action.open) {
+                        scope.focus();
+                    }
+                    root.act(action);
+                }
+            }
+        }
+    }
+}
+
+// The part below an open row: what the project printed last, and what is needed less often.
+export component OpenedPart inherits VerticalLayout {
+    in property <Opened> opened;
+    in property <bool> narrow;
+    callback act(Action);
+
+    // The button is off or covered from now on, so the focus goes to the row.
+    function pressed(action: Action, by-keyboard: bool) {
+        Return.place = by-keyboard ? root.opened.key : "";
+        if (by-keyboard) {
+            Return.go();
+        }
+        root.act(action);
+    }
+
+    // Opened at the lower edge of the window, it would be out of sight.
+    init => { Reveal.show(root.absolute-position.y - 57px, root.height + 57px); }
+
+    padding-left: root.narrow ? 96px : 104px;
+    padding-top: 2px;
+    padding-bottom: 12px;
+    spacing: 6px;
+
+    Rectangle {
+        // Room for all twelve lines from the start, so that nothing moves when they come.
+        height: root.opened.prints-here ? 12 * line.preferred-height + 24px : 42px;
+        border-radius: 7px;
+        background: Theme.well;
+
+        line := Text {
+            visible: false;
+            text: " ";
+            font-family: Theme.code-font;
+            font-size: 13px;
+            line-height-factor: 1.25;
+        }
+
+        Text {
+            x: 14px;
+            y: 12px;
+            width: parent.width - 28px;
+            height: parent.height - 24px;
+            text: root.opened.output;
+            color: Theme.mist;
+            font-family: Theme.code-font;
+            font-size: 13px;
+            line-height-factor: 1.25;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+
+        if root.opened.output == "": Text {
+            x: 14px;
+            height: 42px;
+            text: root.opened.note;
+            color: Theme.mist;
+            font-size: 15px;
+            vertical-alignment: center;
+        }
+    }
+
+    // The first text begins where the box begins.
+    Rectangle {
+        height: 34px;
+        HorizontalLayout {
+            x: -15px;
+            alignment: start;
+            if root.opened.can-restart: ActionButton { text: "Restart"; action: Action.restart; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-force-stop: ActionButton { text: "Force stop"; action: Action.force-stop; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-edit: ActionButton { text: "Edit"; action: Action.edit; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-open-folder: ActionButton { text: "Open folder"; action: Action.open-folder; weight: Weight.quiet; act(action, by-keyboard) => { root.pressed(action, false); } }
+            if root.opened.can-open-log: ActionButton { text: "Open log"; action: Action.open-log; weight: Weight.quiet; act(action, by-keyboard) => { root.pressed(action, false); } }
+        }
+    }
+}

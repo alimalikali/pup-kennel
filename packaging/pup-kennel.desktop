@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pup Kennel
+GenericName=Projects and ports
+Comment=See what your laptop runs, and start, sleep and stop your projects
+Exec=pup-kennel
+Icon=pup-kennel
+Terminal=false
+Categories=Development;
+Keywords=port;localhost;server;process;memory;battery;
+StartupWMClass=pup-kennel

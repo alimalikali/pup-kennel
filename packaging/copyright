@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Pup Kennel
+Source: https://github.com/alimalikali/pup-kennel
+Comment: The programs contain the work of others. THIRD-PARTY.txt beside this
+ file names it, with its licences.
+
+Files: *
+Copyright: 2026 Ali Malik
+License: Expat
+@licence@
