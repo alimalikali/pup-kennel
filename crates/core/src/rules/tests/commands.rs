@@ -1,5 +1,5 @@
 use super::{
-    laptops::{LEDGERLY, NODE},
+    laptops::{self, LEDGERLY, NODE},
     look,
 };
 use crate::testing::FakeLinux;
@@ -70,6 +70,22 @@ fn a_command_from_a_folder_below_says_so() {
     assert_eq!(command(NODE, &["node", "server.js"], below), "cd 'my api' && node server.js");
     let program = "/home/ali/Dev/ledgerly/my api/serve";
     assert_eq!(command(program, &[program], below), "cd 'my api' && ./serve", "a path is not a title");
+}
+
+#[test]
+fn npm_runs_scripts_of_other_folders_without_saying_so() {
+    for (text, folder, expected) in [
+        ("vite", "/home/ali/Dev/ledgerly/web", "cd web && npm run dev"),
+        ("cd web && vite", "/home/ali/Dev/ledgerly/web", "npm run dev"),
+        ("vite", LEDGERLY, "npm run dev"),
+    ] {
+        let linux = FakeLinux::new();
+        linux.process(3000, 900, "npm run dev").args(&["npm run dev"]).exe(NODE).cwd(LEDGERLY);
+        laptops::script(&linux, 3001, 3000, text, folder);
+        linux.process(3002, 3001, "node").args(&["node", "vite.js"]).exe(NODE).cwd(folder);
+        linux.listen(3002, 5173);
+        assert_eq!(look(&linux, &[]).strays.remove(0).command, expected, "{text} in {folder}");
+    }
 }
 
 #[test]

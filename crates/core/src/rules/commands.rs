@@ -1,6 +1,9 @@
 //! What somebody typed to start a dev server, told from the arguments that the kernel shows.
 
-use std::{borrow::Cow, path::Path};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use super::{
     look::Look,
@@ -16,23 +19,39 @@ const LONGEST: usize = 300;
 pub fn typed(look: &Look<'_>, top: usize, dir: &Path) -> String {
     let mut place = top;
     let command = loop {
-        let Some(details) = look.details(place) else { break look.at(top).name.to_string() };
-        let is_shell = known(program(&look.at(place).name, &details)) == Some(Known::Shell);
-        if let ShellUse::Command(text) = shell_use(&details.args)
-            && is_shell
-        {
+        let Some(details) = look.details(place) else { break look.at(place).name.to_string() };
+        let child = look.tree.children(place).find(|&child| look.is_alive(child));
+        match (shell_text(look, place, &details), child) {
             // AI tools wrap a command in a page of preparations. What it started is what counts.
-            if let Some(child) =
-                look.tree.children(place).find(|&child| look.is_alive(child) && !is_single_command(text))
-            {
-                place = child;
-                continue;
+            (Some(text), Some(child)) if !is_single_command(text) => place = child,
+            (Some(text), _) => break from_folder(details.cwd.as_deref(), dir, text.to_owned()),
+            (None, child) => {
+                let command = from_args(&look.at(place).name, &details);
+                let package =
+                    child.filter(|_| command.starts_with("npm ")).and_then(|child| package(look, child));
+                break from_folder(package.as_deref().or(details.cwd.as_deref()), dir, command);
             }
-            break from_folder(&details, dir, text.to_owned());
         }
-        break from_folder(&details, dir, from_args(&look.at(place).name, &details));
     };
     shorten(&words::one_line(&command), LONGEST)
+}
+
+/// The text that a shell runs, if the process is a shell.
+fn shell_text<'a>(look: &Look<'_>, place: usize, details: &'a ProcessDetails) -> Option<&'a str> {
+    let is_shell = known(program(&look.at(place).name, details)) == Some(Known::Shell);
+    match shell_use(&details.args) {
+        ShellUse::Command(text) if is_shell => Some(text),
+        _ => None,
+    }
+}
+
+/// The folder of the package whose script npm runs in this shell.
+///
+/// `npm --prefix web run dev` looks like `npm run dev` from outside, but the script runs in `web`.
+fn package(look: &Look<'_>, shell: usize) -> Option<PathBuf> {
+    let details = look.details(shell)?;
+    shell_text(look, shell, &details).filter(|text| !text.contains("cd "))?;
+    details.cwd.clone()
 }
 
 /// Text of a certain length. The end is replaced by `…` when it is longer.
@@ -48,8 +67,8 @@ fn is_single_command(text: &str) -> bool {
 }
 
 /// A command only works again in the folder it ran in, and that may be one below the project folder.
-fn from_folder(details: &ProcessDetails, dir: &Path, command: String) -> String {
-    let below = details.cwd.as_deref().and_then(|cwd| cwd.strip_prefix(dir).ok()).and_then(Path::to_str);
+fn from_folder(cwd: Option<&Path>, dir: &Path, command: String) -> String {
+    let below = cwd.and_then(|cwd| cwd.strip_prefix(dir).ok()).and_then(Path::to_str);
     match below {
         Some(below) if !below.is_empty() => format!("cd {} && {command}", quoted(below)),
         _ => command,
