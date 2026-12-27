@@ -58,8 +58,9 @@ of AI tools and of Kennel itself never reach a project.
 because they take the end of input as a goodbye.
 
 **Output.** Appended to `~/.local/state/pup-kennel/logs/<id>.log`. Each start writes a line
-`== Started 2026-12-27 05:48:12: npm run dev`. The file is cut to its last 1 MB when it is over 10 MB, at a start
-and by the watcher. Folders are 0700 and files 0600, because logs may hold secrets.
+`== Started 2026-12-27 05:48:12: npm run dev`. The file is cut to its last 1 MB when it is over 10 MB: at a
+start, and once a minute by the watcher and by the window. Folders are 0700 and files 0600, because logs may hold
+secrets.
 
 **Port.** The saved port is what the project normally uses. Kennel does not pass it on. Before a start, Kennel
 checks who holds that port, because many dev servers quietly take the next free one.
