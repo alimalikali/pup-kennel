@@ -334,6 +334,40 @@ fn two_projects_in_one_repository_are_told_apart() {
     assert_eq!(commands, ["cd web && npm run dev", "cd api && npm run dev"], "from the project folder");
 }
 
+#[test]
+fn a_project_that_was_started_from_the_top_of_its_repository_is_found_by_its_port() {
+    let shop = "/home/ali/Dev/shop";
+    let packages = Packages(&[shop, "/home/ali/Dev/shop/api", "/home/ali/Dev/shop/web"]);
+    let started = |args: &[&str]| {
+        let linux = FakeLinux::new();
+        laptops::terminal(&linux);
+        linux.process(3000, 2001, "node").args(args).exe(NODE).cwd(shop);
+        linux.process(3001, 3000, "node").args(&["node", "vite.js"]).exe(NODE).cwd(&format!("{shop}/web"));
+        linux.listen(3001, 5173).listen(3001, 24678);
+        linux
+    };
+    let saved = |name: &str, folder: &str, command: &str, port: Option<u16>| {
+        let mut project = project(name, command, port);
+        project.dir = folder.into();
+        project
+    };
+    let projects = [
+        saved("Shop", shop, "pnpm dev", None),
+        saved("Web", "/home/ali/Dev/shop/web", "pnpm dev", Some(5173)),
+    ];
+    let runs = |linux: &FakeLinux| {
+        let overview = look_with(linux, &projects, &BTreeMap::new(), &packages);
+        overview.projects.into_iter().map(|view| view.state != ProjectState::Off).collect::<Vec<_>>()
+    };
+    let one = started(&["node", "/usr/bin/pnpm", "--filter", "web", "dev"]);
+    assert_eq!(runs(&one), [false, true]);
+    assert_eq!(runs(&started(&["node", "/usr/bin/pnpm", "dev"])), [true, false], "its own command");
+    // To stop the web server would stop the other one too.
+    one.process(3002, 3000, "node").args(&["node", "api.js"]).exe(NODE).cwd(&format!("{shop}/api"));
+    one.listen(3002, 4000);
+    assert_eq!(runs(&one), [false, false]);
+}
+
 /// Projects inside other projects, as in a repository with several packages.
 struct Packages<'a>(&'a [&'a str]);
 

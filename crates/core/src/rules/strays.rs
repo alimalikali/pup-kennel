@@ -241,22 +241,27 @@ fn match_projects(look: &Look<'_>, list: &mut [Stray]) {
     for project in look.facts.projects.iter().filter(is_off) {
         for (index, stray) in list.iter().enumerate() {
             let cwd = look.tree.place_of(stray.key).and_then(|top| look.details(top)?.cwd.clone());
-            let runs_inside = cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&project.dir));
-            if project.dir != stray.dir && !runs_inside {
-                continue;
-            }
+            let is_here =
+                project.dir == stray.dir || cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&project.dir));
             let has_port = project.port.is_some_and(|port| stray.ports.contains(&port));
             // The same words mean something else in another folder, such as `npm start` in each package.
             // From a folder below the project folder, the command starts with `cd`.
             let plain = stray.command.split_once(" && ").map_or("", |(_, plain)| plain);
             let has_command = (project.dir == stray.dir && project.command == stray.command)
                 || (cwd.as_ref() == Some(&project.dir) && project.command == plain);
-            if has_port || has_command {
-                matches.push((!has_port, std::cmp::Reverse(project.dir.as_os_str().len()), index, project));
-            }
+            let rank = if is_here && has_port {
+                0
+            } else if has_command {
+                1
+            } else if has_port && serves_only(look, stray, &project.dir) {
+                2
+            } else {
+                continue;
+            };
+            matches.push((rank, std::cmp::Reverse(project.dir.as_os_str().len()), index, project));
         }
     }
-    matches.sort_by_key(|&(by_command, depth, index, _)| (by_command, depth, index));
+    matches.sort_by_key(|&(rank, depth, index, _)| (rank, depth, index));
     for (.., index, project) in matches {
         let is_taken = list.iter().any(|stray| stray.saved_as.as_ref() == Some(&project.id));
         let Some(stray) = list.get_mut(index).filter(|stray| stray.saved_as.is_none() && !is_taken) else {
@@ -265,4 +270,15 @@ fn match_projects(look: &Look<'_>, list: &mut [Stray]) {
         stray.saved_as = Some(project.id.clone());
         main_first(&mut stray.ports, project.port, &stray.command);
     }
+}
+
+/// Whether every port of a dev server is held by a program that works in this folder. A repository can start
+/// one of its projects from its own folder, as in `pnpm --filter web dev`.
+fn serves_only(look: &Look<'_>, stray: &Stray, dir: &Path) -> bool {
+    let is_part = |&place: &usize| stray.processes.contains(&look.at(place).key);
+    let mut holders = look.listeners().iter().filter_map(|listener| look.holders(listener).find(is_part));
+    holders.all(|holder| {
+        look.details(holder)
+            .is_some_and(|details| details.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(dir)))
+    })
 }
