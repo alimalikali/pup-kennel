@@ -4,6 +4,7 @@ use std::{path::Path, time::SystemTime};
 
 use kennel_core::{
     Origin, Overview, ProcessKey, ProjectState, ProjectView, Stray,
+    traits::Stop,
     words::{ago, bytes, duration, exit_reason, one_line, percent},
 };
 
@@ -42,7 +43,11 @@ pub fn opened(view: &ProjectView, running: &[Task], log: &[String]) -> Opened {
         can_edit: view.state != ProjectState::FolderMissing,
         can_open_folder: view.state != ProjectState::FolderMissing,
         can_open_log: !output.is_empty(),
-        busy: doing(view, running).is_some(),
+        busy: is_busy(view, running),
+        force_works: tasks_of(view, running).all(|task| {
+            matches!(task, Task::Stop { how: Stop::Gently, .. } | Task::ClosePort { .. })
+                || is_coming_up(view, task)
+        }),
         output: output.into(),
     }
 }
@@ -128,21 +133,37 @@ fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -
         ..Entry::default()
     };
     let entry = if runs { with_numbers(entry, view.memory, view.cpu) } else { entry };
-    busy_with(entry, doing(view, running))
+    let entry = busy_with(entry, tasks_of(view, running).find_map(doing));
+    Entry { busy: is_busy(view, running), ..entry }
 }
 
 /// What is being done to a project.
-fn doing(view: &ProjectView, running: &[Task]) -> Option<&'static str> {
-    let project = &view.project;
-    running.iter().find_map(|task| match task {
-        Task::Start { id, .. } if *id == project.id => Some("Starting…"),
-        Task::Stop { id, .. } if *id == project.id => Some("Stopping…"),
-        Task::Restart(id) if *id == project.id => Some("Restarting…"),
-        Task::Sleep(id) if *id == project.id => Some("Falling asleep…"),
-        Task::Wake(id) if *id == project.id => Some("Waking…"),
-        Task::ClosePort { port, .. } if view.ports.contains(port) => Some("Stopping…"),
-        _ => None,
+fn tasks_of<'a>(view: &'a ProjectView, running: &'a [Task]) -> impl Iterator<Item = &'a Task> {
+    running.iter().filter(|task| match task {
+        Task::ClosePort { port, .. } => view.ports.contains(port),
+        task => task.project() == Some(&view.project.id) && doing(task).is_some(),
     })
+}
+
+fn doing(task: &Task) -> Option<&'static str> {
+    match task {
+        Task::Start { .. } => Some("Starting…"),
+        Task::Stop { .. } | Task::ClosePort { .. } => Some("Stopping…"),
+        Task::Restart(_) => Some("Restarting…"),
+        Task::Sleep(_) => Some("Falling asleep…"),
+        Task::Wake(_) => Some("Waking…"),
+        Task::StopStrays(_) | Task::Add(_) | Task::Update(..) | Task::Remove(_) => None,
+    }
+}
+
+/// Whether the buttons are off, because something is being done.
+fn is_busy(view: &ProjectView, running: &[Task]) -> bool {
+    tasks_of(view, running).any(|task| !is_coming_up(view, task))
+}
+
+/// Whether a project runs and its start only waits for it to listen. That may take long, or for ever.
+fn is_coming_up(view: &ProjectView, task: &Task) -> bool {
+    view.state == ProjectState::Starting && matches!(task, Task::Start { .. } | Task::Restart(_))
 }
 
 /// One dev server outside Kennel.
@@ -226,7 +247,6 @@ mod tests {
     use kennel_core::{
         Agent, ExitReason, Holder, HolderKind,
         testing::{HOME, demo_overview, port, project, sample_time},
-        traits::Stop,
     };
 
     use super::*;
@@ -413,6 +433,36 @@ mod tests {
             assert_eq!((line(&entries[0]).as_str(), entries[0].busy), (text, true), "{task:?}");
             assert!(!entries[1].busy, "{task:?} is about another project");
         }
+    }
+
+    #[test]
+    fn a_project_that_takes_long_to_come_up_can_be_stopped() {
+        let (overview, view) = with_state(ProjectState::Starting);
+        let id = view.project.id.clone();
+        for task in [Task::Start { id: id.clone(), take_port: false }, Task::Restart(id.clone())] {
+            let entry = entries(&overview, std::slice::from_ref(&task)).remove(0);
+            assert!(line(&entry).ends_with("tarting…") && !entry.busy);
+            assert_eq!(buttons(&entry), ["Stop"]);
+            assert!(!opened(&view, &[task], &[]).busy);
+        }
+        let stop = Task::Stop { id, how: Stop::Gently };
+        assert!(entries(&overview, std::slice::from_ref(&stop))[0].busy);
+    }
+
+    #[test]
+    fn force_is_left_when_a_project_does_not_stop() {
+        let (_, view) = with_state(ProjectState::Awake);
+        let stop = |how| Task::Stop { id: view.project.id.clone(), how };
+        let is_forceful = |tasks: &[Task]| {
+            let opened = opened(&view, tasks, &[]);
+            assert_eq!(opened.busy, !tasks.is_empty());
+            opened.force_works
+        };
+        assert!(is_forceful(&[]));
+        assert!(is_forceful(&[stop(Stop::Gently)]));
+        assert!(is_forceful(&[Task::ClosePort { port: port(3000), sure: false }]));
+        assert!(!is_forceful(&[stop(Stop::Gently), stop(Stop::Now)]));
+        assert!(!is_forceful(&[Task::Restart(view.project.id.clone())]));
     }
 
     #[test]

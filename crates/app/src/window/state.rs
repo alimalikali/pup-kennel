@@ -13,6 +13,7 @@ use crate::{
         ports::ports,
         readings::{History, readings},
         search::{Does, answers},
+        sentence::sentence,
     },
     ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, Opened, PortItem, Reading, Trouble},
 };
@@ -37,6 +38,8 @@ pub struct View {
     pub mood: ui::Mood,
     pub readings: Vec<Reading>,
     pub projects: Vec<Entry>,
+    /// Nothing is saved yet, so the window says how to begin.
+    pub no_projects: bool,
     pub opened: Opened,
     pub left_running: Vec<Entry>,
     pub stop_all: String,
@@ -65,9 +68,13 @@ pub struct State {
     /// Room for the memory bar.
     pub width: f32,
     overview: Option<Overview>,
+    /// The file of the saved projects can't be read now.
+    has_mistake: bool,
     history: History,
     /// Tasks that were asked for and have not ended.
     running: Vec<Task>,
+    /// Starts that still waited for their project when somebody stopped it. Their end is no news.
+    overtaken: Vec<Task>,
     settings: Settings,
     search: SearchBox,
     form: Option<Form>,
@@ -109,6 +116,10 @@ impl State {
                 }
             }
             Event::LookFailed(problem) => self.notices.looked(Some(&problem)),
+            Event::Mistake(mistake) => {
+                self.notices.mistaken(mistake.as_deref());
+                self.has_mistake = mistake.is_some();
+            }
             Event::Began(task) => {
                 if !self.running.contains(&task) {
                     self.running.push(task);
@@ -186,6 +197,10 @@ impl State {
     }
 
     fn ended(&mut self, task: &Task, outcome: &Outcome) {
+        if let Some(place) = self.overtaken.iter().position(|other| other == task) {
+            self.overtaken.remove(place);
+            return;
+        }
         if let Some(place) = self.running.iter().position(|other| other == task) {
             self.running.remove(place);
         }
@@ -386,6 +401,10 @@ impl State {
             return Vec::new();
         }
         self.notices.began(&task);
+        if let Task::Stop { id, .. } | Task::Restart(id) = &task {
+            let is_start = |other: &mut Task| matches!(other, Task::Start { id: started, .. } | Task::Restart(started) if started == id);
+            self.overtaken.extend(self.running.extract_if(.., is_start));
+        }
         self.running.push(task.clone());
         vec![Effect::Ask(Request::Do(task))]
     }
@@ -413,16 +432,27 @@ impl State {
 
     /// What to draw now.
     pub fn view(&self) -> View {
+        let view = View {
+            panel_icon: self.settings.tray_icon,
+            typed: self.search.typed().to_owned(),
+            answers: self.search.found(),
+            selected_answer: self.search.selected(),
+            done: (self.notices.done().0.to_owned(), self.notices.done().1),
+            about: self.about,
+            trouble: self.notices.trouble(),
+            form: self.form.as_ref().map(Form::view).unwrap_or_default(),
+            form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
+                .map(|field| self.form.as_ref().map_or("", |form| form.text(field)).to_owned()),
+            form_commands: self.form.as_ref().map(Form::commands).unwrap_or_default(),
+            sleep_choices: self.form.as_ref().map(Form::sleep_choices).unwrap_or_default(),
+            ..View::default()
+        };
         let Some(overview) = &self.overview else {
-            return View {
-                headline: "Looking at your laptop…".to_owned(),
-                panel_icon: self.settings.tray_icon,
-                ..View::default()
-            };
+            return View { headline: "Looking at your laptop…".to_owned(), ..view };
         };
         let left_running = entries::strays(self.strays(true), &self.running, overview.taken_at);
         View {
-            headline: overview.headline.text.clone(),
+            headline: sentence(&overview.headline.text),
             mood: match overview.headline.mood {
                 Mood::Calm => ui::Mood::Calm,
                 Mood::Watch => ui::Mood::Watch,
@@ -430,6 +460,7 @@ impl State {
             },
             readings: readings(&overview.machine, &self.history),
             projects: entries::projects(overview, &self.running, &self.home),
+            no_projects: overview.projects.is_empty() && !self.has_mistake,
             opened: self
                 .open
                 .as_ref()
@@ -445,18 +476,7 @@ impl State {
             others: entries::strays(self.strays(false), &self.running, overview.taken_at),
             ports: ports(overview),
             memory: memory(&overview.groups, &overview.machine, self.width),
-            panel_icon: self.settings.tray_icon,
-            typed: self.search.typed().to_owned(),
-            answers: self.search.found(),
-            selected_answer: self.search.selected(),
-            done: (self.notices.done().0.to_owned(), self.notices.done().1),
-            about: self.about,
-            trouble: self.notices.trouble(),
-            form: self.form.as_ref().map(Form::view).unwrap_or_default(),
-            form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
-                .map(|field| self.form.as_ref().map_or("", |form| form.text(field)).to_owned()),
-            form_commands: self.form.as_ref().map(Form::commands).unwrap_or_default(),
-            sleep_choices: self.form.as_ref().map(Form::sleep_choices).unwrap_or_default(),
+            ..view
         }
     }
 }
@@ -510,6 +530,25 @@ mod tests {
         assert!(state.view().projects[0].busy);
         state.hear(Event::Ended(task, Outcome::Done(None)));
         assert!(!state.view().projects[0].busy);
+    }
+
+    #[test]
+    fn a_start_that_is_stopped_is_over_and_no_failure() {
+        let mut state = state();
+        let start = Task::Start { id: id("payrollx-server"), take_port: false };
+        state.act_on_project("payrollx-server", Action::Start);
+        state.hear(Event::Began(start.clone()));
+        let mut overview = demo_overview();
+        overview.projects[2].state = kennel_core::ProjectState::Starting;
+        state.hear(Event::Looked(Box::new(overview)));
+        let stop = Task::Stop { id: id("payrollx-server"), how: Stop::Gently };
+        assert_eq!(state.act_on_project("payrollx-server", Action::Stop), ask(stop.clone()));
+        assert_eq!(state.view().projects[2].lead, "Stopping…");
+        let message = "It stopped right after the start".into();
+        state.hear(Event::Ended(start, Outcome::Failed { message, last_lines: Vec::new(), offer: None }));
+        assert_eq!(state.view().trouble.message, "");
+        state.hear(Event::Ended(stop, Outcome::Done(None)));
+        assert!(!state.view().projects[2].busy);
     }
 
     #[test]
@@ -669,6 +708,29 @@ mod tests {
         state.hear(Event::Settings(Settings { tray_icon: true }));
         state.hear(Event::Settings(Settings { tray_icon: false }));
         assert!(!state.view().panel_icon);
+    }
+
+    #[test]
+    fn everything_works_that_needs_no_look_at_the_laptop() {
+        let mut state = State::new(HOME.into());
+        state.hear(Event::LookFailed("projects.toml has a mistake in it".into()));
+        assert_eq!(state.view().trouble.message, "projects.toml has a mistake in it");
+        state.show_about();
+        state.add_folder();
+        assert!(state.view().about && state.view().form.open);
+        assert_eq!(state.view().headline, "Looking at your laptop…");
+    }
+
+    #[test]
+    fn a_mistake_in_the_projects_file_is_told_until_it_is_repaired() {
+        let mut state = state();
+        state.hear(Event::Mistake(Some("line 3".into())));
+        state.hear(Event::Looked(Box::new(Overview { projects: Vec::new(), ..demo_overview() })));
+        assert_eq!(state.view().trouble.message, "line 3");
+        assert!(!state.view().no_projects, "nobody knows");
+        state.hear(Event::Mistake(None));
+        assert_eq!(state.view().trouble.message, "");
+        assert!(state.view().no_projects);
     }
 
     #[test]

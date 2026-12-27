@@ -283,7 +283,7 @@ export component OpenedPart inherits VerticalLayout {
             x: -15px;
             alignment: start;
             if root.opened.can-restart: ActionButton { text: "Restart"; action: Action.restart; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
-            if root.opened.can-force-stop: ActionButton { text: "Force stop"; action: Action.force-stop; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-force-stop: ActionButton { text: "Force stop"; action: Action.force-stop; weight: Weight.quiet; enabled: root.opened.force-works; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
             if root.opened.can-edit: ActionButton { text: "Edit"; action: Action.edit; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
             if root.opened.can-open-folder: ActionButton { text: "Open folder"; action: Action.open-folder; weight: Weight.quiet; act(action, by-keyboard) => { root.pressed(action, false); } }
             if root.opened.can-open-log: ActionButton { text: "Open log"; action: Action.open-log; weight: Weight.quiet; act(action, by-keyboard) => { root.pressed(action, false); } }

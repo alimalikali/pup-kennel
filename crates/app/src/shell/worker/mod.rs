@@ -9,7 +9,8 @@ mod tests;
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    convert::Infallible,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -21,6 +22,7 @@ use std::{
 use kennel_core::{
     Stray, detect,
     engine::{Kennel, Monitor},
+    traits::Stop,
 };
 
 use self::{
@@ -33,10 +35,30 @@ use crate::{
     window::Emit,
 };
 
+/// What people asked for and is not done yet.
+pub struct Unfinished(Receiver<Infallible>);
+
+impl Unfinished {
+    /// Wait until everything is done, once the sender for requests is dropped. Somebody may close the window
+    /// right after a click, and half a restart is a project that stopped.
+    pub fn wait(self) {
+        // Nobody ever sends anything. This ends when the last thread with work let go of its sender.
+        let _ = self.0.recv();
+    }
+}
+
+/// Holds up [`Unfinished::wait`] for as long as it lives.
+type Work = Sender<Infallible>;
+
 /// Start the worker. `home` is written as `~` in what it says.
 ///
-/// It ends when the sender is dropped, and does not wait for tasks that still run: systemd does the work.
-pub fn spawn(kennel: Arc<Kennel>, monitor: Monitor, home: PathBuf, emit: Emit) -> Sender<Request> {
+/// It ends when the sender is dropped. How a project comes up is up to systemd then.
+pub fn spawn(
+    kennel: Arc<Kennel>,
+    monitor: Monitor,
+    home: PathBuf,
+    emit: Emit,
+) -> (Sender<Request>, Unfinished) {
     start(kennel, monitor, home, emit, Box::new(RealDesktop))
 }
 
@@ -46,11 +68,13 @@ fn start(
     home: PathBuf,
     emit: Emit,
     desktop: Box<dyn Desktop>,
-) -> Sender<Request> {
+) -> (Sender<Request>, Unfinished) {
     let (requests, inbox) = mpsc::channel();
+    let (work, unfinished) = mpsc::channel();
     let (news, for_looker) = mpsc::channel();
     let strays = Arc::default();
-    let looker = Looker::new(Arc::clone(&kennel), monitor, Arc::clone(&strays), Arc::clone(&emit));
+    let looker =
+        Looker::new(Arc::clone(&kennel), monitor, home.clone(), Arc::clone(&strays), Arc::clone(&emit));
     let worker = Arc::new(Worker {
         kennel,
         home,
@@ -61,10 +85,15 @@ fn start(
         lines: Mutex::default(),
         is_picking: AtomicBool::new(false),
     });
-    worker.aside(move |_| looker.run(&for_looker));
+    // The looker also saves the settings.
+    let looking = work.clone();
+    worker.aside(move |_| {
+        looker.run(&for_looker);
+        drop(looking);
+    });
     let serving = Arc::clone(&worker);
-    worker.aside(move |_| serving.serve(&inbox));
-    requests
+    worker.aside(move |_| serving.serve(&inbox, &work));
+    (requests, Unfinished(unfinished))
 }
 
 struct Worker {
@@ -75,20 +104,20 @@ struct Worker {
     news: Sender<News>,
     /// The dev servers outside Kennel at the last look.
     strays: Arc<Mutex<Vec<Stray>>>,
-    /// Tasks that wait for each other stand in one line. The first one of each line runs.
+    /// Tasks that wait for each other stand in one line. The first one of each line is being done.
     lines: Mutex<Vec<VecDeque<Task>>>,
     /// The folder dialog is open.
     is_picking: AtomicBool,
 }
 
 impl Worker {
-    fn serve(self: &Arc<Self>, inbox: &Receiver<Request>) {
+    fn serve(self: &Arc<Self>, inbox: &Receiver<Request>, work: &Work) {
         for request in inbox {
             match request {
                 Request::Pace(pace) => self.tell(News::Pace(pace)),
                 Request::FollowLog(id) => self.tell(News::Follow(id)),
                 Request::SetSettings(settings) => self.tell(News::SetSettings(settings)),
-                Request::Do(task) => self.line_up(task),
+                Request::Do(task) => self.line_up(task, work.clone()),
                 Request::Suggest(dir) => self.aside(move |worker| {
                     let suggestion = detect::suggest(&dir);
                     (worker.emit)(Event::Suggested(dir, suggestion));
@@ -133,13 +162,13 @@ impl Worker {
 
     fn opened(&self, result: &Result<(), LaunchError>) {
         if let Err(problem) = result {
-            (self.emit)(Event::Problem(self.shorten(&problem.to_string())));
+            (self.emit)(Event::Problem(shorten(&problem.to_string(), &self.home)));
         }
     }
 
     /// Start a task, or put it behind the tasks that it has to wait for. A task that is there already is
     /// not done twice.
-    fn line_up(self: &Arc<Self>, task: Task) {
+    fn line_up(self: &Arc<Self>, task: Task, work: Work) {
         let mut lines = lock(&self.lines);
         let line = lines.iter_mut().find(|line| line.front().is_some_and(|first| excludes(first, &task)));
         if let Some(line) = line {
@@ -151,27 +180,53 @@ impl Worker {
         lines.push(VecDeque::from([task.clone()]));
         drop(lines);
         let (worker, first) = (Arc::clone(self), task.clone());
-        if let Err(message) = on_a_thread(move || worker.work_off(first)) {
+        let work_off = move || {
+            worker.work_off(first);
+            drop(work);
+        };
+        if let Err(message) = on_a_thread(work_off) {
             self.next_after(&task);
-            let failed = Outcome::Failed { message, last_lines: Vec::new(), offer: None };
-            self.tell(News::Ended(Box::new(Event::Ended(task, failed))));
+            self.end(task, Outcome::Failed { message, last_lines: Vec::new(), offer: None });
         }
     }
 
     /// Do a task, and then the ones that were asked for meanwhile.
-    fn work_off(&self, first: Task) {
+    fn work_off(self: &Arc<Self>, first: Task) {
         let mut next = Some(first);
         while let Some(task) = next {
             (self.emit)(Event::Began(task.clone()));
             let strays = lock(&self.strays).clone();
-            let mut outcome = outcome::of(&self.kennel, &strays, &task);
-            if let Outcome::Failed { message, .. } = &mut outcome {
-                *message = self.shorten(message);
-            }
+            let outcome = outcome::of(&self.kennel, &strays, &task);
             // Out of the line before its end is told, so that it can be asked for again right after.
             next = self.next_after(&task);
-            self.tell(News::Ended(Box::new(Event::Ended(task, outcome))));
+            match outcome {
+                Some(outcome) => self.end(task, outcome),
+                None => self.wait_for_start(task),
+            }
         }
+    }
+
+    /// Wait until a project is there, beside its line. The next task may be the one that stops it.
+    fn wait_for_start(self: &Arc<Self>, task: Task) {
+        let (worker, start) = (Arc::clone(self), task.clone());
+        let wait = move || {
+            if let Some(id) = start.project() {
+                let outcome = outcome::of_start(&worker.kennel, id);
+                worker.end(start, outcome);
+            }
+        };
+        if on_a_thread(wait).is_err() {
+            // It runs, and the next looks show how it goes on.
+            self.end(task, Outcome::Done(None));
+        }
+    }
+
+    /// Tell how a task ended.
+    fn end(&self, task: Task, mut outcome: Outcome) {
+        if let Outcome::Failed { message, .. } = &mut outcome {
+            *message = shorten(message, &self.home);
+        }
+        self.tell(News::Ended(Box::new(Event::Ended(task, outcome))));
     }
 
     /// Take a task that ended out of its line. Returns the one behind it.
@@ -186,11 +241,11 @@ impl Worker {
         }
         next
     }
+}
 
-    /// Write the home folder as `~`, as everywhere in the window.
-    fn shorten(&self, text: &str) -> String {
-        text.replace(&format!("{}/", self.home.display()), "~/")
-    }
+/// Write the home folder as `~`, as everywhere in the window.
+fn shorten(text: &str, home: &Path) -> String {
+    text.replace(&format!("{}/", home.display()), "~/")
 }
 
 fn on_a_thread(work: impl FnOnce() + Send + 'static) -> Result<(), String> {
@@ -198,11 +253,15 @@ fn on_a_thread(work: impl FnOnce() + Send + 'static) -> Result<(), String> {
     thread.map(drop).map_err(|error| format!("Your laptop can't start this now: {error}"))
 }
 
-/// Whether two tasks have to wait for each other, because they are about the same project, or are the same.
-fn excludes(one: &Task, other: &Task) -> bool {
-    match (one.project(), other.project()) {
-        (Some(one), Some(other)) => one == other,
-        _ => one == other,
+/// Whether a task has to wait for the one before it, because they are about the same project, or are the same.
+fn excludes(first: &Task, next: &Task) -> bool {
+    match (first, next) {
+        // A project that doesn't want to stop is the reason for force.
+        (Task::Stop { how: Stop::Gently, .. }, Task::Stop { how: Stop::Now, .. }) => false,
+        _ => match (first.project(), next.project()) {
+            (Some(first), Some(next)) => first == next,
+            _ => first == next,
+        },
     }
 }
 

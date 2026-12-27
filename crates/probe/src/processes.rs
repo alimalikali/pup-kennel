@@ -62,6 +62,11 @@ impl ProcessTable {
         })
     }
 
+    /// Close every file after it is read.
+    pub fn keep_nothing_open(&mut self) {
+        self.room = Room::none();
+    }
+
     /// Bring the list up to date. `elapsed` is the time since the rates were last taken. Without it,
     /// the rates stay as they are.
     pub fn refresh(

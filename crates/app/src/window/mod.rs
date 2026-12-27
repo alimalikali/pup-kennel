@@ -89,7 +89,10 @@ pub fn run(start: impl FnOnce(Emit) -> Sender<Request>, options: Options) -> Res
     desktop::connect(&screen);
     screen.app.show()?;
     slint::spawn_local(listen(Rc::clone(&screen), inbox, waker)).map_err(|error| error.to_string())?;
-    slint::run_event_loop_until_quit()
+    let result = slint::run_event_loop_until_quit();
+    // Slint keeps the window alive, so its end has to be told.
+    screen.ask_no_more();
+    result
 }
 
 /// Draw whatever arrives, for as long as the window lives.
