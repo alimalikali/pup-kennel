@@ -481,16 +481,20 @@ fn gives_memory_back(desk: &Desk) {
     check(awake < 10 << 20, format!("nothing is taken from a project that is awake: {awake}"));
     desk.supervisor.sleep(&id).unwrap();
     let ((), took) = timed(|| desk.supervisor.reclaim(&id).unwrap());
-    let given =
-        soon(|| desk.unit(&id).is_some_and(|unit| unit.memory < before / 3 && unit.swapped > before / 2))
-            || !has_reclaim();
-    let after = desk.unit(&id).map(|unit| (unit.memory, unit.swapped));
-    check(given, format!("memory goes to swap, asked in {took:?}: {before} to {after:?}"));
+    let numbers = || desk.unit(&id).map(|unit| (unit.memory, unit.swapped));
+    if has_reclaim() {
+        let gone = |(memory, swapped)| memory < before / 3 && swapped > before / 2;
+        let given = soon(|| numbers().is_some_and(gone));
+        check(given, format!("memory goes to swap, asked in {took:?}: {before} to {:?}", numbers()));
+    } else {
+        let stays = numbers().is_some_and(|(memory, _)| memory > before / 2);
+        check(stays, format!("this Linux can't give memory back, so it stays: {before} to {:?}", numbers()));
+    }
     let (woke, took) = timed(|| {
         desk.supervisor.wake(&id).unwrap();
         answers(port, LONG)
     });
-    check(woke, format!("it wakes and answers from swap after {took:?}"));
+    check(woke, format!("it wakes and answers after {took:?}"));
     desk.stop(&id);
 }
 
