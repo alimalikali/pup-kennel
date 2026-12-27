@@ -5,6 +5,7 @@ mod fonts;
 mod form;
 mod list;
 mod notices;
+mod panel;
 mod screen;
 mod search;
 mod state;
@@ -66,10 +67,14 @@ pub fn run(start: impl FnOnce(Emit) -> Sender<Request>, options: Options) -> Res
     slint::set_xdg_app_id("pup-kennel")?;
     let screen = Screen::new(options.home)?;
     screen.send_to(requests);
-    screen.app.window().on_close_requested(|| {
-        // It fails only when there is no event loop, and then there is nothing to end.
-        let _ = slint::quit_event_loop();
-        CloseRequestResponse::HideWindow
+    screen.app.window().on_close_requested({
+        let screen = Rc::downgrade(&screen);
+        move || {
+            if let Some(screen) = screen.upgrade() {
+                screen.closed();
+            }
+            CloseRequestResponse::HideWindow
+        }
     });
 
     let deadline = Instant::now() + FIRST_LOOK;

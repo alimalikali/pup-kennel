@@ -2116,6 +2116,7 @@ dependencies = [
  "png",
  "slint",
  "slint-build",
+ "zbus 6.9.0",
 ]
 
 [[package]]

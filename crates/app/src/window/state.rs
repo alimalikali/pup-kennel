@@ -26,6 +26,8 @@ pub enum Effect {
     Copy(String),
     /// Put the window in front of the others.
     ComeForward,
+    /// Find out whether the desktop has a place for the icon in its panel.
+    LookForPanel,
 }
 
 /// Everything the window shows, ready to be drawn.
@@ -47,6 +49,7 @@ pub struct View {
     pub selected_answer: usize,
     /// What was done, and how often something was done.
     pub done: (String, i32),
+    pub about: bool,
     pub trouble: Trouble,
     pub form: FormView,
     /// The texts in the form, which people change themselves.
@@ -68,6 +71,8 @@ pub struct State {
     settings: Settings,
     search: SearchBox,
     form: Option<Form>,
+    /// Whether the text about the app is shown.
+    about: bool,
     notices: Notices,
     /// The project whose row is open, and what it printed last.
     open: Option<ProjectId>,
@@ -141,6 +146,9 @@ impl State {
 
     /// Somebody pressed Esc: close what is open, one thing at a time.
     pub fn escape(&mut self) -> Vec<Effect> {
+        if self.about {
+            return self.close_about();
+        }
         if self.form.is_some() {
             return self.close_form();
         }
@@ -148,6 +156,16 @@ impl State {
             return self.look_for("");
         }
         if self.notices.close() { Vec::new() } else { self.close_row() }
+    }
+
+    pub fn show_about(&mut self) -> Vec<Effect> {
+        self.about = true;
+        Vec::new()
+    }
+
+    pub fn close_about(&mut self) -> Vec<Effect> {
+        self.about = false;
+        Vec::new()
     }
 
     /// Somebody wants to add a folder.
@@ -282,7 +300,28 @@ impl State {
     /// Somebody moved the switch for the icon in the panel.
     pub fn toggle_panel_icon(&mut self) -> Vec<Effect> {
         self.settings.tray_icon = !self.settings.tray_icon;
-        vec![Effect::Ask(Request::SetSettings(self.settings.clone()))]
+        let mut effects = vec![Effect::Ask(Request::SetSettings(self.settings.clone()))];
+        if self.settings.tray_icon {
+            effects.push(Effect::LookForPanel);
+        }
+        effects
+    }
+
+    /// The desktop has no place for the icon, so the switch goes back. Otherwise closing the window would
+    /// leave an app behind that nobody can see.
+    pub fn has_no_panel(&mut self) -> Vec<Effect> {
+        if !self.settings.tray_icon {
+            return Vec::new();
+        }
+        self.notices.warn(
+            "This desktop shows no icons of apps in its panel. GNOME does with the extension AppIndicator",
+        );
+        self.toggle_panel_icon()
+    }
+
+    /// Whether the app stays when its window is closed.
+    pub fn stays(&self) -> bool {
+        self.settings.tray_icon
     }
 
     /// Somebody typed in the search box, or it should be empty again.
@@ -410,6 +449,7 @@ impl State {
             answers: self.search.found(),
             selected_answer: self.search.selected(),
             done: (self.notices.done().0.to_owned(), self.notices.done().1),
+            about: self.about,
             trouble: self.notices.trouble(),
             form: self.form.as_ref().map(Form::view).unwrap_or_default(),
             form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
@@ -572,6 +612,9 @@ mod tests {
         assert_eq!(state.view().opened, Opened::default());
 
         state.toggle_project("ledgerly");
+        state.show_about();
+        assert_eq!(state.escape(), [], "first what lies over the page");
+        assert!(!state.view().about);
         assert_eq!(state.escape(), follow(None));
         assert_eq!(state.escape(), []);
 
@@ -616,9 +659,13 @@ mod tests {
     #[test]
     fn the_switch_moves_at_once_and_is_saved() {
         let mut state = state();
-        let on = Settings { tray_icon: true };
-        assert_eq!(state.toggle_panel_icon(), [Effect::Ask(Request::SetSettings(on))]);
-        assert!(state.view().panel_icon);
+        let set = |tray_icon| Effect::Ask(Request::SetSettings(Settings { tray_icon }));
+        assert_eq!(state.toggle_panel_icon(), [set(true), Effect::LookForPanel]);
+        assert!(state.view().panel_icon && state.stays());
+        assert_eq!(state.has_no_panel(), [set(false)]);
+        assert!(state.view().trouble.message.starts_with("This desktop shows no icons"));
+        assert_eq!(state.has_no_panel(), []);
+        state.hear(Event::Settings(Settings { tray_icon: true }));
         state.hear(Event::Settings(Settings { tray_icon: false }));
         assert!(!state.view().panel_icon);
     }

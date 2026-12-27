@@ -122,6 +122,7 @@ fn show(screen: &Screen, thing: &str) -> Result<(), String> {
     let (name, value) = thing.split_once(':').unwrap_or((thing, ""));
     match name {
         "bottom" => screen.app.invoke_scroll_to_end(),
+        "about" => screen.app.invoke_show_about(),
         "form" => {
             screen.app.invoke_add_folder();
             let dir = Path::new(HOME).join("Dev/recipe-box");

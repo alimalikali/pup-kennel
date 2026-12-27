@@ -14,11 +14,20 @@ const MOST_LINES: usize = 6;
 /// Something that did not work.
 #[derive(Clone, Debug, PartialEq)]
 struct Failure {
-    /// What was tried. `None` when the laptop could not be read.
-    task: Option<Task>,
+    about: About,
     message: String,
     output: String,
     offer: Option<Offer>,
+}
+
+/// What did not work.
+#[derive(Clone, Debug, PartialEq)]
+enum About {
+    /// Something that somebody asked for.
+    Task(Task),
+    /// Reading the laptop.
+    Look,
+    Other,
 }
 
 #[derive(Debug, Default)]
@@ -49,10 +58,11 @@ impl Notices {
 
     /// Somebody tries something again, so what went wrong before is out of date.
     pub fn began(&mut self, task: &Task) {
-        self.failures.retain(|failure| {
-            failure.task.as_ref().is_none_or(|other| {
+        self.failures.retain(|failure| match &failure.about {
+            About::Task(other) => {
                 other != task && (project_of(other).is_none() || project_of(other) != project_of(task))
-            })
+            }
+            About::Look | About::Other => true,
         });
     }
 
@@ -63,7 +73,7 @@ impl Notices {
             Outcome::Failed { message, last_lines: lines, offer } => {
                 self.began(task);
                 self.failures.push(Failure {
-                    task: Some(task.clone()),
+                    about: About::Task(task.clone()),
                     message: one_line(message),
                     output: last_lines(lines, MOST_LINES),
                     offer: offer.clone(),
@@ -72,15 +82,26 @@ impl Notices {
         }
     }
 
+    /// Tell about something that nobody asked for. It stays until somebody closes it.
+    pub fn warn(&mut self, message: &str) {
+        self.failures.push(Failure {
+            about: About::Other,
+            message: message.to_owned(),
+            output: String::new(),
+            offer: None,
+        });
+    }
+
     /// The laptop could be read again, or not.
     pub fn looked(&mut self, problem: Option<&str>) {
-        if problem.is_none() && self.failures.iter().all(|failure| failure.task.is_some()) {
-            return;
-        }
-        self.failures.retain(|failure| failure.task.is_some());
+        self.failures.retain(|failure| failure.about != About::Look);
         if let Some(problem) = problem {
-            let failure =
-                Failure { task: None, message: one_line(problem), output: String::new(), offer: None };
+            let failure = Failure {
+                about: About::Look,
+                message: one_line(problem),
+                output: String::new(),
+                offer: None,
+            };
             self.failures.push(failure);
         }
     }

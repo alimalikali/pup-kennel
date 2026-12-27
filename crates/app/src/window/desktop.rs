@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use slint::{
-    ComponentHandle as _,
+    ComponentHandle as _, PlatformError,
     winit_030::{
         EventResult, WinitWindowAccessor as _,
         winit::{
@@ -67,13 +67,20 @@ fn shortcut(key: &Key, place: PhysicalKey, modifiers: ModifiersState) -> Option<
     (is_k && modifiers == ModifiersState::CONTROL).then_some(Shortcut::Search)
 }
 
+/// End the app. The projects keep running.
+pub fn quit() {
+    // It fails only when there is no event loop, and then there is nothing to end.
+    let _ = slint::quit_event_loop();
+}
+
 /// Whether the keyboard goes to the window. True as long as nobody knows.
 pub fn has_focus(app: &AppWindow) -> bool {
     app.window().with_winit_window(|window| window.has_focus()).unwrap_or(true)
 }
 
-/// Put the window in front of the others.
-pub fn raise(app: &AppWindow) {
+/// Put the window in front of the others, wherever it was.
+pub fn raise(app: &AppWindow) -> Result<(), PlatformError> {
+    app.show()?;
     app.window().set_minimized(false);
     app.window().with_winit_window(|window| {
         window.focus_window();
@@ -82,6 +89,7 @@ pub fn raise(app: &AppWindow) {
             window.request_user_attention(Some(UserAttentionType::Informational));
         }
     });
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,6 +1,11 @@
 //! Connects the Slint window with what the window knows.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc::Sender};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::{Rc, Weak},
+    sync::mpsc::Sender,
+};
 
 use slint::{ComponentHandle as _, PlatformError, SharedString};
 
@@ -8,6 +13,7 @@ use super::{
     desktop, fonts,
     form::Form,
     list::List,
+    panel::Panel,
     state::{Effect, State, View},
 };
 use crate::{
@@ -34,6 +40,9 @@ pub struct Screen {
     state: RefCell<State>,
     lists: Lists,
     requests: RefCell<Option<Sender<Request>>>,
+    panel: Panel,
+    /// The way to itself, for what goes on after a call has returned.
+    this: Weak<Self>,
 }
 
 struct Lists {
@@ -72,8 +81,15 @@ impl Screen {
         app.set_answers(lists.answers.model());
         app.set_form_commands(lists.form_commands.model());
         app.set_sleep_choices(lists.sleep_choices.model());
-        let screen =
-            Rc::new(Self { app, state: RefCell::new(State::new(home)), lists, requests: RefCell::new(None) });
+        app.set_version(env!("CARGO_PKG_VERSION").into());
+        let screen = Rc::new_cyclic(|this| Self {
+            app,
+            state: RefCell::new(State::new(home)),
+            lists,
+            requests: RefCell::new(None),
+            panel: Panel::default(),
+            this: this.clone(),
+        });
         screen.connect();
         Ok(screen)
     }
@@ -94,6 +110,34 @@ impl Screen {
         let is_hidden = !window.is_visible() || window.is_minimized();
         let has_focus = desktop::has_focus(&self.app);
         self.change(|state| state.is_seen(has_focus, is_hidden));
+    }
+
+    /// Put the window in front of the others, wherever it was.
+    pub fn come_forward(&self) {
+        // It fails only when the connection to the screen is lost, and then the app ends anyway.
+        let _ = desktop::raise(&self.app);
+        self.look_around();
+    }
+
+    /// Somebody closed the window. With an icon in the panel the app stays and only hides.
+    pub fn closed(&self) {
+        if !self.state.borrow().stays() {
+            return desktop::quit();
+        }
+        self.later(|screen| async move {
+            screen.look_around();
+            if !screen.panel.hang_up(&screen).await {
+                desktop::quit();
+            }
+        });
+    }
+
+    /// Do something that has to wait, while the window goes on.
+    fn later<F: Future<Output = ()> + 'static>(&self, work: impl FnOnce(Rc<Self>) -> F) {
+        if let Some(screen) = self.this.upgrade() {
+            // It fails only when there is no event loop, and then nobody waits for it.
+            let _ = slint::spawn_local(work(screen));
+        }
     }
 
     pub fn has_looked(&self) -> bool {
@@ -131,6 +175,8 @@ impl Screen {
         self.app.set_headline(headline.into());
         self.app.set_mood(mood);
         self.app.set_panel_icon(view.panel_icon);
+        self.app.set_about(view.about);
+        self.draw_panel(view.panel_icon);
         self.lists.readings.show(readings, |reading| reading.name.clone());
         self.app.set_no_projects(projects.is_empty() && self.has_looked());
         self.lists.projects.show(projects, |entry| entry.key.clone());
@@ -152,6 +198,15 @@ impl Screen {
         let texts = |texts: Vec<String>| texts.into_iter().map(SharedString::from).collect();
         self.lists.form_commands.show(texts(form_commands), SharedString::clone);
         self.lists.sleep_choices.show(texts(sleep_choices), SharedString::clone);
+    }
+
+    fn draw_panel(&self, is_wanted: bool) {
+        // Not before the window is there, because hanging up the icon takes a moment.
+        if self.app.window().is_visible() && self.panel.want(is_wanted) {
+            self.later(|screen| async move {
+                screen.panel.hang_up(&screen).await;
+            });
+        }
     }
 
     fn draw_opened(&self, opened: Opened) {
@@ -209,7 +264,12 @@ impl Screen {
                     }
                 }
                 Effect::Copy(text) => self.app.invoke_copy(text.into()),
-                Effect::ComeForward => desktop::raise(&self.app),
+                Effect::ComeForward => self.come_forward(),
+                Effect::LookForPanel => self.later(|screen| async move {
+                    if !screen.panel.hang_up(&screen).await {
+                        screen.did(State::has_no_panel);
+                    }
+                }),
             }
         }
     }
@@ -241,6 +301,8 @@ impl Screen {
         app.on_press_answer(on!(self, |index| |state| state.press_answer(place(index))));
         app.on_act_on_answer(on!(self, |index, action| |state| state.act_on_answer(place(index), action)));
 
+        app.on_show_about(on!(self, || State::show_about));
+        app.on_close_about(on!(self, || State::close_about));
         app.on_is_said(on!(self, || State::is_said));
         app.on_take_offer(on!(self, || State::take_offer));
         app.on_close_trouble(on!(self, || State::close_trouble));

@@ -1,14 +1,16 @@
+import { About } from "about.slint";
 import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Tone, Trouble } from "data.slint";
 import { ProjectForm } from "form.slint";
 import { MemoryBar, Ports, Readings } from "page.slint";
 import { Notices } from "notices.slint";
+import { PanelIcon } from "panel.slint";
 import { Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine, OpenedPart } from "rows.slint";
 import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
 import { Return, Theme } from "theme.slint";
 
-export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Theme, Tone, Trouble }
+export { PanelIcon, Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Theme, Tone, Trouble }
 
 export component AppWindow inherits Window {
     in property <string> headline;
@@ -23,6 +25,8 @@ export component AppWindow inherits Window {
     in property <[PortItem]> ports;
     in property <[MemoryPart]> memory;
     in property <bool> panel-icon;
+    in property <bool> about;
+    in property <string> version;
 
     out property <string> typed: search.typed;
     in property <[Found]> answers;
@@ -81,8 +85,10 @@ export component AppWindow inherits Window {
     callback keep-project;
     callback toggle-panel-icon;
     callback show-about;
+    callback close-about;
 
     title: "Pup Kennel";
+    icon: @image-url("../../../assets/icons/48.png");
     background: Theme.field;
     default-font-family: Theme.font;
     preferred-width: 1000px;
@@ -245,13 +251,16 @@ export component AppWindow inherits Window {
                     Rectangle { }
                     // Its text ends at the margin, and its background appears around that.
                     Rectangle {
-                        width: about.width - about.side;
-                        height: about.height;
-                        about := PushButton {
+                        width: about-button.width - about-button.side;
+                        height: about-button.height;
+                        about-button := PushButton {
                             x: 0;
                             text: "About";
                             weight: Weight.quiet;
-                            clicked => { root.show-about(); }
+                            clicked => {
+                                Return.place = self.has-focus ? "about" : "";
+                                root.show-about();
+                            }
                         }
                     }
                 }
@@ -303,12 +312,14 @@ export component AppWindow inherits Window {
         act(index, action) => { root.act-on-answer(index, action); }
     }
 
-    property <bool> is-covered: root.form.open;
+    property <bool> is-covered: root.form.open || root.about;
     changed is-covered => {
         if (!self.is-covered) {
             resting.focus();
             if (Return.place == "add") {
                 add-button.take-focus();
+            } else if (Return.place == "about") {
+                about-button.take-focus();
             }
             Return.go();
         }
@@ -330,6 +341,11 @@ export component AppWindow inherits Window {
         cancel => { root.close-form(); }
         remove => { root.remove-project(); }
         keep => { root.keep-project(); }
+    }
+
+    if root.about: About {
+        version: root.version;
+        close => { root.close-about(); }
     }
 
     // Slint copies only out of a text input.
