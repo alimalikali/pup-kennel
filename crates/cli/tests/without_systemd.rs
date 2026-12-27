@@ -7,7 +7,7 @@ use std::{
     io::{BufRead, BufReader},
     net::TcpListener,
     path::PathBuf,
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
 };
 
 use tempfile::TempDir;
@@ -47,6 +47,16 @@ impl Desk {
 
     fn kennel(&self, arguments: &[&str]) -> Answer {
         self.command(KENNEL).args(arguments).output().unwrap().into()
+    }
+
+    /// A server that somebody started in the folder of the project, and its port.
+    fn server(&self) -> (Child, String) {
+        let listen = "import socket, time; s = socket.create_server(('127.0.0.1', 0)); \
+                      print(s.getsockname()[1], flush=True); time.sleep(60)";
+        let mut server = self.command("python3").args(["-c", listen]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
+        (server, port.trim().to_owned())
     }
 }
 
@@ -137,18 +147,30 @@ fn closes_the_port_of_a_dev_server_also_when_the_home_folder_is_a_link() {
     let desk = Desk::new();
     let link = desk.0.path().join("link");
     std::os::unix::fs::symlink(desk.home(), &link).unwrap();
-    let listen = "import socket, time; s = socket.create_server(('127.0.0.1', 0)); \
-                  print(s.getsockname()[1], flush=True); time.sleep(60)";
-    let mut server = desk.command("python3").args(["-c", listen]).stdout(Stdio::piped()).spawn().unwrap();
-    let mut port = String::new();
-    BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
-    let port = port.trim();
-
+    let (mut server, port) = desk.server();
     let stopped =
-        Answer::from(desk.command(KENNEL).env("HOME", &link).args(["stop", port]).output().unwrap());
+        Answer::from(desk.command(KENNEL).env("HOME", &link).args(["stop", &port]).output().unwrap());
     let said = format!("Stopped shop. Port {port} is free\n");
     assert_eq!((stopped.code, stopped.out, stopped.err), (Some(0), said, String::new()));
     assert!(!server.wait().unwrap().success());
+}
+
+#[test]
+fn says_where_the_output_of_a_project_is_that_somebody_else_started() {
+    let desk = Desk::new();
+    desk.kennel(&["add"]);
+    let never_ran = desk.kennel(&["logs", "shop"]);
+    assert_eq!((never_ran.code, never_ran.err.as_str()), (Some(0), "shop has not printed anything yet\n"));
+    let not_asked = desk.kennel(&["logs", "shop", "-n", "0"]);
+    assert_eq!((not_asked.code, not_asked.err.as_str()), (Some(0), ""));
+
+    let (mut server, port) = desk.server();
+    desk.kennel(&["edit", "shop", "--port", &port]);
+    let elsewhere = desk.kennel(&["logs", "shop"]);
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let said = "Kennel did not start shop, so what it prints now is where it was started\n";
+    assert_eq!((elsewhere.code, elsewhere.out.as_str(), elsewhere.err.as_str()), (Some(0), "", said));
 }
 
 #[test]
