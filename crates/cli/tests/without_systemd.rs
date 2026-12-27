@@ -76,6 +76,11 @@ fn saves_changes_and_removes_a_project() {
     assert_eq!((added.code, added.err.as_str()), (Some(0), ""));
     let saved = "Saved shop\n  Folder   ~/shop\n  Command  npm run dev\n  Port     3100\n";
     assert_eq!(added.out, format!("{saved}To start it, run: kennel start shop\n"));
+    // Many folders give the same name, such as `frontend`.
+    let again = desk.kennel(&["add"]);
+    let said =
+        "There is already a project called \"shop\". To save this one, give it another name with --name\n";
+    assert_eq!((again.code, again.err.as_str()), (Some(2), said));
 
     let options = ["--name", "Shop API", "--port", "none", "--auto-sleep", "30"];
     let edited = desk.kennel(&[&["edit", "shop"], &options[..]].concat());
