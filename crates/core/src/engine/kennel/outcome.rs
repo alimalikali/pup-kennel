@@ -68,12 +68,20 @@ pub enum StartError {
     Store(#[from] StoreError),
 }
 
-/// A project did not stop.
+/// A project did not stop, fall asleep or wake up.
 #[derive(Debug, thiserror::Error)]
 pub enum StopError {
     /// It does not run.
     #[error("\"{0}\" is not running")]
     NotRunning(String),
+    /// It runs in a way that does not let it sleep.
+    #[error("\"{name}\" can't sleep, because {why}")]
+    CantSleep {
+        /// The project's name.
+        name: String,
+        /// The rest of the sentence.
+        why: &'static str,
+    },
     /// It runs outside Kennel and could not be ended.
     #[error(transparent)]
     Terminate(#[from] TerminateError),

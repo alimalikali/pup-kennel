@@ -128,7 +128,7 @@ impl Kennel {
         }
         match self.stop(id, Stop::Gently) {
             Ok(()) => project.port.map_or(Ok(()), |port| self.wait_until_free(port))?,
-            Err(StopError::NotRunning(_)) => {}
+            Err(StopError::NotRunning(_) | StopError::CantSleep { .. }) => {}
             Err(StopError::Terminate(problem)) => return Err(CloseError::from(problem).into()),
             Err(StopError::Supervisor(problem)) => return Err(problem.into()),
             Err(StopError::Probe(problem)) => return Err(problem.into()),
