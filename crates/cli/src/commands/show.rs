@@ -8,11 +8,7 @@ use serde::Serialize;
 use crate::{
     args::Format,
     exit::{Exit, Failure},
-    output::{
-        json,
-        page::{Page, Tone},
-        text,
-    },
+    output::{json, page::Page, pages},
     wiring::Parts,
 };
 
@@ -43,35 +39,16 @@ pub fn look(parts: &Parts, need: Need) -> Result<Overview, Failure> {
 
 /// `kennel` alone.
 pub fn everything(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
-    let overview = look(parts, Need::ProcessorUse)?;
-    page.line_in(&overview.headline.text, Tone::Strong);
-    page.gap();
-    if overview.projects.is_empty() {
-        page.line(NO_PROJECTS);
-    } else {
-        text::projects(&overview, &parts.paths.home, true).write(page);
-    }
-    let mut strays = overview.strays.iter().filter(|stray| stray.saved_as.is_none()).peekable();
-    if strays.peek().is_some() {
-        page.gap();
-        page.line_in("Outside Kennel", Tone::Quiet);
-        text::strays(strays, overview.taken_at, true).write(page);
-    }
+    pages::everything(&look(parts, Need::ProcessorUse)?, &parts.paths.home, page);
     Ok(())
 }
-
-const NO_PROJECTS: &str = "No projects yet. Go to the folder of one and type: kennel add";
 
 /// `kennel list`
 pub fn list(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failure> {
     if format.json {
         return print(&json::Projects::from(&look(parts, Need::ProcessorUse)?), page);
     }
-    let overview = look(parts, Need::WhatRuns)?;
-    if overview.projects.is_empty() {
-        page.line(NO_PROJECTS);
-    }
-    text::projects(&overview, &parts.paths.home, false).write(page);
+    pages::list(&look(parts, Need::WhatRuns)?, &parts.paths.home, page);
     Ok(())
 }
 
@@ -81,10 +58,7 @@ pub fn ports(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failu
     if format.json {
         return print(&json::Ports::from(&overview), page);
     }
-    if overview.ports.is_empty() {
-        page.line("No port is in use.");
-    }
-    text::ports(&overview).write(page);
+    pages::ports(&overview, page);
     Ok(())
 }
 
@@ -94,17 +68,21 @@ pub fn status(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Fail
     if format.json {
         return print(&json::Status::from(&overview), page);
     }
-    page.line_in(&overview.headline.text, Tone::Strong);
-    page.gap();
-    text::readings(&overview.machine).write(page);
-    page.gap();
-    page.line_in("Who uses the memory", Tone::Quiet);
-    text::groups(&overview).write(page);
+    pages::status(&overview, page);
+    Ok(())
+}
+
+/// `kennel leftovers`
+pub fn leftovers(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failure> {
+    if format.json {
+        return print(&json::Leftovers::from(&look(parts, Need::ProcessorUse)?), page);
+    }
+    pages::leftovers(&look(parts, Need::WhatRuns)?, page);
     Ok(())
 }
 
 /// Print JSON.
-pub fn print(answer: &impl Serialize, page: &mut Page) -> Result<(), Failure> {
+fn print(answer: &impl Serialize, page: &mut Page) -> Result<(), Failure> {
     let answer = serde_json::to_string_pretty(answer);
     page.line(answer.map_err(|error| Failure::new(Exit::Failed, error))?);
     Ok(())

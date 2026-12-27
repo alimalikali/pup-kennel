@@ -7,6 +7,7 @@ use kennel_core::{
     words::one_line,
 };
 
+use super::show::{Need, look};
 use crate::{
     exit::{Exit, Failure},
     output::{page::Page, text},
@@ -27,6 +28,24 @@ pub fn stop(parts: &Parts, targets: &[String], now: bool, yes: bool, page: &mut 
             Ok(said) => page.line(said),
             Err(problem) => problems.push(problem),
         }
+    }
+    Failure::all(problems)
+}
+
+/// `kennel leftovers --stop`. Goes on when one of them can't be stopped.
+pub fn leftovers(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
+    let strays = look(parts, Need::WhatRuns)?.strays;
+    let kennel = parts.kennel()?;
+    let mut problems = Vec::new();
+    for stray in strays.iter().filter(|stray| stray.left_running) {
+        let name = one_line(&stray.name);
+        match kennel.stop_stray(stray) {
+            Ok(()) => page.line(format!("Stopped {name}. {}", text::free(&stray.ports))),
+            Err(problem) => problems.push(Failure::from(problem).about(&name)),
+        }
+    }
+    if page.text().is_empty() && problems.is_empty() {
+        page.line("Nothing was left running.");
     }
     Failure::all(problems)
 }

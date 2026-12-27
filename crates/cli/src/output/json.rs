@@ -292,3 +292,135 @@ fn seconds(time: SystemTime) -> u64 {
 fn tenths(percent: f32) -> f32 {
     (percent * 10.0).round() / 10.0
 }
+
+#[cfg(test)]
+mod tests {
+    use kennel_core::{ExitReason, testing::demo_overview};
+    use serde_json::Value;
+
+    use super::*;
+
+    /// The examples in the manual, by the command that prints them.
+    fn examples() -> Vec<(String, Value)> {
+        let manual = include_str!("../../../../docs/CLI.md");
+        let block = manual.split("```jsonc\n").nth(1).unwrap().split("```").next().unwrap();
+        let example = |text: &str| {
+            let (command, json) = text.split_once('\n').unwrap();
+            // Two spaces come before every comment, and never before the slashes of an address.
+            let json: Vec<&str> = json.lines().map(|line| line.split("  //").next().unwrap()).collect();
+            let json = json.iter().map(|line| line.split(" // ").next().unwrap()).collect::<Vec<_>>();
+            (command.to_owned(), serde_json::from_str(&json.join("\n")).unwrap())
+        };
+        block.split("// kennel ").skip(1).map(example).collect()
+    }
+
+    /// Every field with its place and its kind, such as `.projects[].name` and `text`.
+    fn fields(at: &str, value: &Value, found: &mut Vec<(String, &'static str)>) {
+        let kind = match value {
+            Value::Object(inner) => {
+                return inner.iter().for_each(|(name, value)| fields(&format!("{at}.{name}"), value, found));
+            }
+            Value::Array(items) => {
+                return items.iter().take(1).for_each(|item| fields(&format!("{at}[]"), item, found));
+            }
+            Value::Null => "nothing",
+            Value::Bool(_) => "yes or no",
+            Value::Number(_) => "number",
+            Value::String(_) => "text",
+        };
+        found.push((at.to_owned(), kind));
+    }
+
+    fn fields_of(value: &Value) -> Vec<(String, &'static str)> {
+        let mut found = Vec::new();
+        fields("", value, &mut found);
+        found
+    }
+
+    fn answer(command: &str, overview: &Overview) -> Value {
+        let answer = match command {
+            "list --json" => serde_json::to_value(Projects::from(overview)),
+            "ports --json" => serde_json::to_value(Ports::from(overview)),
+            "leftovers --json" => serde_json::to_value(Leftovers::from(overview)),
+            "status --json" => serde_json::to_value(Status::from(overview)),
+            _ => panic!("the manual shows an unknown command: {command}"),
+        };
+        answer.unwrap()
+    }
+
+    #[test]
+    fn answers_as_the_manual_says() {
+        let examples = examples();
+        assert_eq!(examples.len(), 4);
+        for (command, example) in examples {
+            let (ours, manual) = (fields_of(&answer(&command, &demo_overview())), fields_of(&example));
+            let names = |fields: &[(String, &str)]| -> Vec<String> {
+                fields.iter().map(|(name, _)| name.clone()).collect()
+            };
+            assert_eq!(names(&ours), names(&manual), "{command}");
+            for ((name, ours), (_, manual)) in ours.iter().zip(&manual) {
+                assert!(ours == manual || [ours, manual].contains(&&"nothing"), "{command} {name}: {ours}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_word_is_in_the_manual() {
+        let mut overview = demo_overview();
+        let mut words = Vec::new();
+        let mut note = |command: &str, places: &[&str], overview: &Overview| {
+            let answer = answer(command, overview);
+            words.extend(places.iter().map(|place| {
+                let word = answer.pointer(place).and_then(Value::as_str);
+                format!("{} {}", place.rsplit('/').next().unwrap(), word.unwrap())
+            }));
+        };
+        for state in [
+            ProjectState::Off,
+            ProjectState::Starting,
+            ProjectState::Awake,
+            ProjectState::Asleep,
+            ProjectState::Elsewhere(Origin::Terminal),
+            ProjectState::Failed(ExitReason::Code(1)),
+            ProjectState::FolderMissing,
+        ] {
+            overview.projects[0].state = state;
+            note("list --json", &["/projects/0/state"], &overview);
+        }
+        for row in [
+            HolderKind::Project(overview.projects[0].project.id.clone()),
+            HolderKind::Stray(overview.strays[0].key),
+            HolderKind::App(overview.strays[0].key),
+            HolderKind::System { stop_command: None },
+        ] {
+            overview.ports[0].holder.kind = row;
+            note("ports --json", &["/ports/0/kind", "/ports/0/reach", "/ports/1/reach"], &overview);
+        }
+        for mood in [Mood::Calm, Mood::Watch, Mood::Strained] {
+            overview.headline.mood = mood;
+            note("status --json", &["/headline/mood"], &overview);
+        }
+        for topic in
+            [Topic::Memory, Topic::Processor, Topic::Heat, Topic::Disk, Topic::Battery, Topic::LeftRunning]
+        {
+            overview.headline.topic = topic;
+            note("status --json", &["/headline/topic"], &overview);
+        }
+        for state in [BatteryState::Discharging, BatteryState::Charging, BatteryState::Idle] {
+            overview.machine.battery.as_mut().unwrap().state = state;
+            note("status --json", &["/battery/state"], &overview);
+        }
+        let groups = ["/groups/0/kind", "/groups/1/kind", "/groups/4/kind", "/groups/5/kind"];
+        note("status --json", &groups, &overview);
+
+        let manual = include_str!("../../../../docs/CLI.md");
+        for word in words {
+            let (field, word) = word.split_once(' ').unwrap();
+            let is_listed = manual.lines().any(|line| {
+                let Some((_, rest)) = line.split_once(&format!("\"{field}\": ")) else { return false };
+                rest.split(|c: char| !c.is_alphanumeric() && c != '-').any(|listed| listed == word)
+            });
+            assert!(is_listed, "the manual does not list {word:?} for {field:?}");
+        }
+    }
+}

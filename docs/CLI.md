@@ -1,7 +1,7 @@
 # The `kennel` command
 
 Everything the window can do, from a terminal. `<project>` is a project's name in any case, its id, or the
-beginning of either when only one project fits.
+beginning of either when only one project fits. Only `kennel remove` wants the whole name.
 
 | Command | What it does |
 | --- | --- |
@@ -11,7 +11,7 @@ beginning of either when only one project fits.
 | `kennel status` | The laptop: processor, memory, disk, network, temperature, battery, and who uses the memory |
 | `kennel leftovers` | Dev servers that were left running. `--stop` stops them all |
 | `kennel start <project>` | Start it and wait until it listens. `--no-wait` returns at once. `--take-port` stops whoever holds its port first |
-| `kennel stop <project or port>` | Stop a project, or close a port: `kennel stop 3000`. `--now` forces it. `--yes` also stops a program that is not a dev server |
+| `kennel stop <project or port>` | Stop a project, or close a port: `kennel stop 3000`. A number is always a port. Takes several at once. `--now` forces it. `--yes` also stops a program that is not a dev server |
 | `kennel restart <project>` | Stop it if it runs, and start it again |
 | `kennel sleep <project>` | Put it to sleep. It wakes when somebody opens its page |
 | `kennel wake <project>` | Wake it. `--all` wakes every project |
@@ -35,7 +35,7 @@ They are stable, and 0 to 5 mean the same as in pup-portman.
 | --- | --- |
 | 0 | It worked |
 | 1 | It did not work. The reason is on standard error |
-| 2 | Wrong arguments |
+| 2 | Wrong arguments, or a beginning that fits more than one project |
 | 3 | There is no such project, or nothing holds that port |
 | 4 | The program belongs to the system or to another user |
 | 5 | This laptop lacks something Kennel needs. `kennel doctor` says what |
@@ -44,8 +44,9 @@ They are stable, and 0 to 5 mean the same as in pup-portman.
 
 ## JSON
 
-Times are seconds since 1970, sizes are bytes, processor use is in percent of one core. Fields may be added
-later, but never renamed or removed.
+Times are seconds since 1970, sizes are bytes, traffic is bytes per second. Processor use is in percent of one
+core. Only `processor` at the top of `status` is in percent of all cores. Fields may be added later, but never
+renamed or removed.
 
 ```jsonc
 // kennel list --json
@@ -56,7 +57,7 @@ later, but never renamed or removed.
   "detail": null,              // failed: why. elsewhere: who started it
   "ports": [3000], "url": "http://localhost:3000", "since": 1798332202,
   "memory": 492830720, "swap": 0, "processor": 2.0,
-  "port_taken_by": null
+  "port_taken_by": null        // while it is off: who holds its saved port
 } ] }
 
 // kennel ports --json
@@ -75,11 +76,21 @@ later, but never renamed or removed.
 } ] }
 
 // kennel status --json
-{ "headline": { "mood": "calm", "topic": "memory", "text": "All calm. …" },
+{ "headline": {
+    "mood": "calm",            // calm, watch, strained
+    "topic": "memory",         // memory, processor, heat, disk, battery, left-running
+    "text": "All calm. …" },
   "cores": 8, "processor": 18.0,
   "memory": { "used": 12026000000, "total": 17179869184 },
   "swap": { "used": 0, "total": 0 }, "disk": { "used": 0, "total": 0 },
   "disk_traffic": { "read": 0, "written": 0 }, "network": { "received": 0, "sent": 0 },
-  "temperature": 58.0, "battery": { "percent": 64, "state": "discharging", "watts": 14.2, "seconds_left": 7800 },
-  "groups": [ { "name": "Chrome", "kind": "app", "memory": 4402000000, "processor": 21.0, "processes": 34 } ] }
+  "temperature": 58.0,         // or null, like everything in battery that the laptop doesn't say
+  "battery": {
+    "percent": 64,
+    "state": "discharging",    // discharging, charging, idle
+    "watts": 14.2, "seconds_left": 7800 },
+  "groups": [ {
+    "name": "Chrome",
+    "kind": "app",             // project, dev-server, app, system
+    "memory": 4402000000, "processor": 21.0, "processes": 34 } ] }
 ```

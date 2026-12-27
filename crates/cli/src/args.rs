@@ -201,3 +201,61 @@ pub enum Shell {
     Zsh,
     Fish,
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+    use kennel_core::testing::{port, project};
+
+    use super::*;
+
+    #[test]
+    fn has_every_command_and_option_of_the_manual() {
+        let manual = include_str!("../../../docs/CLI.md");
+        let kennel = Args::command();
+        let mut in_manual = Vec::new();
+        for line in manual.lines().filter_map(|line| line.strip_prefix("| `kennel ")) {
+            let (usage, text) = line.split_once("` | ").unwrap();
+            let name = usage.split(' ').next().unwrap();
+            let command = kennel.find_subcommand(name).unwrap_or_else(|| panic!("there is no kennel {name}"));
+            for option in text.split('`').skip(1).step_by(2).filter_map(|code| code.strip_prefix("--")) {
+                let option = option.split(' ').next().unwrap();
+                let is_there = command.get_arguments().any(|argument| argument.get_long() == Some(option));
+                assert!(is_there, "kennel {name} has no --{option}");
+            }
+            in_manual.push(name);
+        }
+        let shown = kennel.get_subcommands().filter(|command| !command.is_hide_set());
+        assert_eq!(shown.map(clap::Command::get_name).collect::<Vec<_>>(), in_manual);
+        for name in ["list", "ports", "status", "leftovers"] {
+            assert!(Args::try_parse_from(["kennel", name, "--json"]).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn is_sound() {
+        Args::command().debug_assert();
+    }
+
+    fn changes(options: &[&str]) -> Result<Changes, String> {
+        let typed = ["kennel", "edit", "shop"].iter().chain(options);
+        match Args::try_parse_from(typed).map_err(|error| error.to_string())?.command {
+            Some(Command::Edit { changes, .. }) => Ok(changes),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn changes_only_what_was_typed() {
+        let mut saved = Draft::from(project("Shop", "npm run dev", 3000));
+        saved.auto_sleep_minutes = NonZeroU16::new(30);
+        let change = |options| changes(options).unwrap().apply_to(saved.clone());
+        assert_eq!(change(&["--name", "Store"]), Draft { name: "Store".into(), ..saved.clone() });
+        assert_eq!(change(&["--port", ":5173"]), Draft { port: Some(port(5173)), ..saved.clone() });
+        let nothing = Draft { port: None, auto_sleep_minutes: None, ..saved.clone() };
+        assert_eq!(change(&["--port", "none", "--auto-sleep", "off"]), nothing);
+        for wrong in [["--port", "0"], ["--port", "x"], ["--auto-sleep", "0"], ["--auto-sleep", "5m"]] {
+            assert!(changes(&wrong).unwrap_err().contains("use a number"), "{wrong:?}");
+        }
+    }
+}

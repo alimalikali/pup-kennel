@@ -2,5 +2,6 @@
 
 pub mod json;
 pub mod page;
+pub mod pages;
 pub mod table;
 pub mod text;

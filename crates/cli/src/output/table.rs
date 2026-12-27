@@ -105,3 +105,62 @@ pub fn cut(text: &str, width: usize) -> Cow<'_, str> {
     let beginning: String = text.chars().take_while(fits).collect();
     Cow::Owned(format!("{}…", beginning.trim_end()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::page::Look;
+
+    fn written(rows: &[[&str; 3]], width: Option<usize>) -> Vec<String> {
+        let mut table = Table::default();
+        for [name, size, detail] in rows {
+            table.row([text(*name, Tone::Plain), number(*size, Tone::Plain), text(*detail, Tone::Plain)]);
+        }
+        let mut page = Page::new(Look { colours: false, width });
+        table.write(&mut page);
+        page.text().lines().map(ToOwned::to_owned).collect()
+    }
+
+    /// Where a text begins, in columns that the eye sees.
+    fn column_of(line: &str, part: &str) -> usize {
+        line[..line.find(part).unwrap()].width()
+    }
+
+    #[test]
+    fn columns_line_up_for_every_script() {
+        let rows =
+            [["web", "1", "a"], ["کام کی ایپ", "20", "b"], ["日本語", "300", "c"], ["🚀 app", "4", "d"]];
+        let lines = written(&rows, None);
+        let columns: Vec<usize> =
+            lines.iter().zip(rows).map(|(line, [_, _, detail])| column_of(line, detail)).collect();
+        assert_eq!(columns, [columns[0]; 4], "{lines:#?}");
+    }
+
+    #[test]
+    fn long_text_is_cut_to_the_width_of_the_terminal() {
+        let long = "日本語のとても長い名前のプロジェクト";
+        for width in 24..90 {
+            for line in written(
+                &[[long, "12", "npm run dev -- --host 0.0.0.0 --port 3000"], ["a", "1", "b"]],
+                Some(width),
+            ) {
+                assert!(line.width() <= width, "{width}: {line}");
+            }
+        }
+        assert!(written(&[[long, "12", "b"]], None)[0].contains(long));
+    }
+
+    #[test]
+    fn empty_columns_take_no_room_and_no_line_ends_with_spaces() {
+        assert_eq!(written(&[["a", "", "b"], ["ab", "", ""]], None), ["a   b", "ab"]);
+        assert_eq!(written(&[], Some(80)), [""; 0]);
+    }
+
+    #[test]
+    fn shows_where_a_text_was_cut() {
+        assert_eq!(cut("npm run dev", 11), "npm run dev");
+        assert_eq!(cut("npm run dev", 9), "npm run…");
+        assert_eq!(cut("日本語", 4), "日…");
+        assert_eq!(cut("abc", 0), "…");
+    }
+}

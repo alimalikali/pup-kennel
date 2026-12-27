@@ -1,7 +1,6 @@
 //! One function per command.
 
 mod completions;
-mod leftovers;
 mod logs;
 mod open;
 mod saved;
@@ -36,8 +35,8 @@ pub fn run(args: Args, program: PathBuf, page: &mut Page) -> Result<(), Failure>
         Some(Command::List(format)) => show::list(&parts, format, page),
         Some(Command::Ports(format)) => show::ports(&parts, format, page),
         Some(Command::Status(format)) => show::status(&parts, format, page),
-        Some(Command::Leftovers { stop: true, .. }) => leftovers::stop(&parts, page),
-        Some(Command::Leftovers { format, .. }) => leftovers::list(&parts, format, page),
+        Some(Command::Leftovers { stop: true, .. }) => stop::leftovers(&parts, page),
+        Some(Command::Leftovers { format, .. }) => show::leftovers(&parts, format, page),
         Some(Command::Start { project, no_wait, take_port }) => {
             start::start(&parts, &project, StartOptions { take_port }, !no_wait, page)
         }
