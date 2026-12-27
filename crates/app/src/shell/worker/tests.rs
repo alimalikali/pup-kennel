@@ -455,6 +455,15 @@ fn force_does_not_wait_for_a_gentle_stop() {
 }
 
 #[test]
+fn a_project_that_has_ended_already_counts_as_stopped() {
+    let laptop = Laptop::new();
+    let web = laptop.save("Web", 3000);
+    for how in [Stop::Gently, Stop::Now] {
+        assert_eq!(laptop.window().does(&Task::Stop { id: web.clone(), how }), Outcome::Done(None));
+    }
+}
+
+#[test]
 fn the_pace_decides_when_it_looks() {
     let laptop = Laptop::new();
     let window = laptop.window();

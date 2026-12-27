@@ -10,7 +10,7 @@ use std::{
 
 use kennel_core::{
     HolderKind, Port, ProjectId, Stray,
-    engine::{CloseError, Kennel, Ready, StartError, StartOptions},
+    engine::{CloseError, Kennel, Ready, StartError, StartOptions, StopError},
 };
 
 use crate::messages::{Offer, Outcome, Task};
@@ -27,7 +27,11 @@ pub fn of(kennel: &Kennel, strays: &[Stray], task: &Task) -> Option<Outcome> {
             return started(id, kennel.start(id, StartOptions { take_port: *take_port }));
         }
         Task::Restart(id) => return started(id, kennel.restart(id)),
-        Task::Stop { id, how } => quietly(kennel.stop(id, *how)),
+        Task::Stop { id, how } => match kennel.stop(id, *how) {
+            // It ended by itself, or by force while this waited. That is what they wanted.
+            Err(StopError::NotRunning(_)) => Outcome::Done(None),
+            stopped => quietly(stopped),
+        },
         Task::Sleep(id) => quietly(kennel.sleep(id)),
         Task::Wake(id) => quietly(kennel.wake(id)),
         Task::ClosePort { port, sure } => match kennel.close_port(*port, *sure) {

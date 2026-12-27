@@ -162,7 +162,7 @@ impl Problem for StartError {
 impl Problem for StopError {
     fn exit(&self) -> Exit {
         match self {
-            Self::NotRunning(_) => Exit::Failed,
+            Self::NotRunning(_) | Self::CantSleep { .. } => Exit::Failed,
             Self::Terminate(problem) => problem.exit(),
             Self::Supervisor(problem) => problem.exit(),
             Self::Probe(problem) => problem.exit(),
