@@ -21,7 +21,7 @@ serde_json = "1.0"
 tempfile = "3.27"
 thiserror = "2.0"
 toml = "1.2"
-zbus = { version = "6.9", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
