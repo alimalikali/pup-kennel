@@ -121,6 +121,10 @@ fn settle(screen: &Screen) -> Result<(), String> {
 fn show(screen: &Screen, thing: &str) -> Result<(), String> {
     let (name, value) = thing.split_once(':').unwrap_or((thing, ""));
     match name {
+        "empty" => {
+            screen.hear(Event::Looked(Box::new(Laptop::new(Data::Empty).look())));
+            screen.draw();
+        }
         "bottom" => screen.app.invoke_scroll_to_end(),
         "about" => screen.app.invoke_show_about(),
         "form" => {
