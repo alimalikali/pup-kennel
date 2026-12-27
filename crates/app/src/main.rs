@@ -8,7 +8,7 @@ mod messages;
 mod present;
 mod window;
 
-#[allow(clippy::all, clippy::pedantic, missing_docs)]
+#[allow(clippy::all, clippy::pedantic, clippy::unwrap_used, missing_docs)]
 mod ui {
     slint::include_modules!();
 }

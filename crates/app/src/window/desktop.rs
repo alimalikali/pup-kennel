@@ -9,7 +9,7 @@ use slint::{
         winit::{
             event::{ElementState, WindowEvent},
             keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
-            window::UserAttentionType,
+            window::{UserAttentionType, Window},
         },
     },
 };
@@ -75,7 +75,7 @@ pub fn quit() {
 
 /// Whether the keyboard goes to the window. True as long as nobody knows.
 pub fn has_focus(app: &AppWindow) -> bool {
-    app.window().with_winit_window(|window| window.has_focus()).unwrap_or(true)
+    app.window().with_winit_window(Window::has_focus).unwrap_or(true)
 }
 
 /// Put the window in front of the others, wherever it was.

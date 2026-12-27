@@ -256,7 +256,7 @@ fn live(laptop: &Overview, second: u32) -> Overview {
     overview.taken_at += Duration::from_secs(u64::from(second));
     let machine = &mut overview.machine;
     machine.cpu = (machine.cpu + wave(7.0, 3.0) + wave(23.0, 5.0)).clamp(1.0, 100.0);
-    let shift = i64::from(second as i32 - 59) * 12_000_000 + (wave(11.0, 60_000_000.0) as i64);
+    let shift = (i64::from(second) - 59) * 12_000_000 + (wave(11.0, 60_000_000.0) as i64);
     machine.memory.used = machine.memory.used.saturating_add_signed(shift.clamp(-900_000_000, 900_000_000));
     machine.network.incoming = (350_000.0 + wave(5.0, 300_000.0)) as u64;
     overview

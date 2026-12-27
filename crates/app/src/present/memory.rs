@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_laptop_that_says_nothing_has_no_bar() {
-        assert!(memory(&[], &Machine::default(), 948.0).is_empty());
+        assert_eq!(memory(&[], &Machine::default(), 948.0), []);
         assert_eq!(memory(&[], &machine(16), 948.0).len(), 2);
     }
 }

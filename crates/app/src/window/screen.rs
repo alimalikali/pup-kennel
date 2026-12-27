@@ -225,7 +225,7 @@ impl Screen {
 
     /// Look for the font for code once it is needed, because it takes a moment.
     fn find_code_font(&self) {
-        let theme = self.app.global::<Theme>();
+        let theme = self.app.global::<Theme<'_>>();
         if theme.get_code_font().is_empty()
             && let Some(name) = fonts::monospace()
         {
@@ -309,7 +309,7 @@ impl Screen {
 
         app.on_add_folder(on!(self, || State::add_folder));
         app.on_type_in_form(on!(self, |line, text| |state| state.with_form(|form| form.type_in(line, &text))));
-        app.on_look_into_folder(on!(self, || |state| state.with_form(|form| form.look_into_folder())));
+        app.on_look_into_folder(on!(self, || |state| state.with_form(Form::look_into_folder)));
         app.on_choose_folder(on!(self, || |_| vec![Effect::Ask(Request::PickFolder)]));
         app.on_choose_sleep(
             on!(self, |index| |state| state.with_form(|form| form.choose_sleep(place(index))))

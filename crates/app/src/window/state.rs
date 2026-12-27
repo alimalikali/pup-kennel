@@ -124,7 +124,7 @@ impl State {
             Event::NoFolderDialog => effects = self.with_form(Form::has_no_dialog),
             Event::Settings(settings) => self.settings = settings,
             Event::Show => effects.push(Effect::ComeForward),
-            _ => {}
+            Event::Picked(None) => {}
         }
         self.find_answers();
         effects

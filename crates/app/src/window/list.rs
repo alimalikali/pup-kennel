@@ -50,18 +50,15 @@ fn changes<T: Clone + PartialEq, K: PartialEq>(
     let mut changes = Vec::new();
     let count = wanted.len();
     for (index, row) in wanted.into_iter().enumerate() {
-        match rows.iter().skip(index).position(|old| key(old) == key(&row)) {
-            Some(gone) => {
-                rows.drain(index..index + gone);
-                changes.extend((0..gone).map(|_| Change::Remove(index)));
-                if rows.get(index) != Some(&row) {
-                    changes.push(Change::Set(index, row));
-                }
+        if let Some(gone) = rows.iter().skip(index).position(|old| key(old) == key(&row)) {
+            rows.drain(index..index + gone);
+            changes.extend((0..gone).map(|_| Change::Remove(index)));
+            if rows.get(index) != Some(&row) {
+                changes.push(Change::Set(index, row));
             }
-            None => {
-                rows.insert(index, row.clone());
-                changes.push(Change::Insert(index, row));
-            }
+        } else {
+            rows.insert(index, row.clone());
+            changes.push(Change::Insert(index, row));
         }
     }
     changes.extend((count..rows.len()).map(|_| Change::Remove(count)));
