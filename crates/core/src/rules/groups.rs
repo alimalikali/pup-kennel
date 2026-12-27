@@ -52,8 +52,6 @@ fn app_of(place: usize, role: Role, (above, role_above): (Owner, Role)) -> Owner
     match (role, above) {
         (Role::Desktop, _) => Owner::System,
         (Role::Terminal | Role::Agent(_), _) => Owner::App(place),
-        // The shell in a terminal belongs to it, and the terminal inside an editor to the editor.
-        (Role::Prompt, Owner::App(top)) => Owner::App(top),
         (_, Owner::App(top)) if !matches!(role_above, Role::Terminal | Role::Prompt | Role::Agent(_)) => {
             Owner::App(top)
         }

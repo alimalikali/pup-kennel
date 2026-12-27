@@ -98,6 +98,49 @@ fn a_server_that_starts_another_server_is_one_with_it() {
 }
 
 #[test]
+fn a_program_that_starts_several_others_is_not_a_package_runner() {
+    let linux = FakeLinux::new();
+    for (pid, parent, script) in [(3000, 900, "dev.js"), (3001, 3000, "server.js"), (3002, 3000, "jobs.js")] {
+        linux.process(pid, parent, "node").args(&["node", script]).exe(NODE).cwd(LEDGERLY);
+    }
+    linux.listen(3001, 3000);
+    assert_eq!(pids(&only(&linux)), [3001]);
+}
+
+#[test]
+fn a_server_with_a_terminal_in_it_is_not_one_with_what_somebody_starts_there() {
+    let linux = FakeLinux::new();
+    linux.process(3000, 900, "node").args(&["node", "notebook.js"]).exe(NODE).cwd(LEDGERLY);
+    laptops::shell(&linux, 3001, 3000);
+    linux.process(3002, 3001, "node").args(&["node", "server.js"]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(3000, 8888).listen(3002, 3000);
+    let mut found: Vec<_> = look(&linux, &[]).strays.iter().map(pids).collect();
+    found.sort();
+    assert_eq!(found, [[3000], [3002]]);
+}
+
+#[test]
+fn a_terminal_that_nobody_knows_is_a_terminal_too() {
+    let linux = FakeLinux::new();
+    linux.process(2000, 900, "newterm").exe("/opt/newterm/newterm");
+    laptops::shell(&linux, 2001, 2000);
+    linux.process(3000, 2001, "node").args(&["node", "server.js"]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(3000, 3000);
+    let stray = only(&linux);
+    assert_eq!((stray.origin, stray.left_running), (Origin::Terminal, false));
+}
+
+#[test]
+fn nothing_that_kennel_runs_is_a_dev_server_outside_kennel() {
+    let linux = laptops::run_by_kennel();
+    linux.process(5002, 5001, "node").args(&["node", "mail.js"]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(5002, 1025);
+    let strays = look(&linux, &[]).strays;
+    let tops: Vec<u32> = strays.iter().map(|stray| stray.key.pid).collect();
+    assert_eq!(tops, [5002, 6000], "a helper that left the group, and the second copy");
+}
+
+#[test]
 fn a_server_from_the_terminal_in_an_editor_belongs_to_the_editor() {
     let stray = only(&laptops::terminal_in_vs_code());
     assert_eq!(stray.origin, Origin::App("VS Code".into()));
@@ -189,6 +232,35 @@ fn a_saved_project_that_runs_in_a_terminal_runs_elsewhere() {
 }
 
 #[test]
+fn every_dev_server_is_one_saved_project_and_the_port_says_more_than_the_command() {
+    let linux = laptops::npm_in_a_terminal();
+    laptops::next_js(&linux, 4000, 2001, LEDGERLY, 3001);
+    let saved = |name: &str, command: &str, port: Option<u16>, dir: &str| {
+        let mut project = project(name, command, port);
+        project.dir = dir.into();
+        project
+    };
+    let same = "npm run dev";
+    for (projects, expected) in [
+        (vec![saved("a", same, None, LEDGERLY)], [Some("a"), None]),
+        (
+            vec![saved("a", same, None, LEDGERLY), saved("b", "npm start", Some(3000), LEDGERLY)],
+            [Some("b"), Some("a")],
+        ),
+        (
+            vec![saved("a", same, Some(3001), "/home/ali/Dev"), saved("b", same, Some(3001), LEDGERLY)],
+            [None, Some("b")],
+        ),
+    ] {
+        let mut strays = look(&linux, &projects).strays;
+        strays.sort_by_key(|stray| stray.key);
+        let found: Vec<_> =
+            strays.iter().map(|stray| stray.saved_as.as_ref().map(|id| id.as_str())).collect();
+        assert_eq!(found, expected, "{projects:?}");
+    }
+}
+
+#[test]
 fn two_projects_in_one_repository_are_told_apart() {
     let saved = |name: &str, folder: &str, port: Option<u16>| {
         let mut project = project(name, "npm run dev", port);
@@ -252,6 +324,12 @@ fn a_command_for_a_whole_repository_is_one_dev_server() {
     let strays = look_with(&linux, &[], &BTreeMap::new(), &strangers).strays;
     let tops: Vec<u32> = strays.iter().map(|stray| stray.key.pid).collect();
     assert_eq!(tops, [3011, 3021]);
+
+    // One of the servers belongs to another project, so the tool is not part of either.
+    linux.process(3030, 3002, "node").args(&["node", "blog.js"]).exe(NODE).cwd("/home/ali/Dev/blog");
+    linux.listen(3030, 4321);
+    let tops: Vec<u32> = look(&linux, &[]).strays.iter().map(|stray| stray.key.pid).collect();
+    assert_eq!(tops, [3010, 3020, 3030]);
 }
 
 #[test]

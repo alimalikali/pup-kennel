@@ -239,10 +239,11 @@ fn match_projects(look: &Look<'_>, list: &mut [Stray]) {
                 continue;
             }
             let has_port = project.port.is_some_and(|port| stray.ports.contains(&port));
-            // In a folder below the project folder the command starts with `cd`.
+            // The same words mean something else in another folder, such as `npm start` in each package.
+            // From a folder below the project folder, the command starts with `cd`.
             let plain = stray.command.split_once(" && ").map_or("", |(_, plain)| plain);
-            let has_command = stray.command == project.command
-                || (cwd.as_ref() == Some(&project.dir) && plain == project.command);
+            let has_command = (project.dir == stray.dir && project.command == stray.command)
+                || (cwd.as_ref() == Some(&project.dir) && project.command == plain);
             if has_port || has_command {
                 matches.push((!has_port, std::cmp::Reverse(project.dir.as_os_str().len()), index, project));
             }

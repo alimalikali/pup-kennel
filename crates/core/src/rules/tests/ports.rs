@@ -48,6 +48,22 @@ fn a_port_belongs_to_a_project_a_dev_server_an_app_or_the_system() {
 }
 
 #[test]
+fn a_port_of_a_project_is_known_by_its_group_or_by_its_holder() {
+    for (cgroup_id, is_held) in [(77_000, false), (0, true), (1, true)] {
+        let linux = laptops::run_by_kennel();
+        let mut state = linux.state();
+        state.units[0].pids.truncate(if is_held { 2 } else { 0 });
+        state.snapshot.listeners[0].cgroup_id = cgroup_id;
+        if !is_held {
+            state.snapshot.listeners[0].holders.clear();
+        }
+        drop(state);
+        let row = rows(&linux).remove(0);
+        assert!(matches!(row.holder.kind, HolderKind::Project(_)), "{cgroup_id}: {row:?}");
+    }
+}
+
+#[test]
 fn a_dev_server_that_is_a_saved_project_has_the_name_of_the_project() {
     let row = rows(&laptops::npm_in_a_terminal()).remove(0);
     assert_eq!((row.holder.name.as_str(), row.holder.kind), ("Ledgerly", HolderKind::Stray(key(3000))));

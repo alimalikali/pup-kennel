@@ -98,7 +98,8 @@ fn a_shell_around_a_command_is_not_shown() {
     ] {
         let linux = FakeLinux::new();
         let bin = "/home/ali/Dev/ledgerly/node_modules/.bin/next";
-        linux.process(3000, 900, "sh").args(&["/bin/sh", "-c", text]).exe("/usr/bin/dash").cwd(LEDGERLY);
+        let args = ["/bin/bash", "-o", "pipefail", "-c", text];
+        linux.process(3000, 900, "bash").args(&args).exe("/usr/bin/bash").cwd(LEDGERLY);
         linux.process(3001, 3000, "node").args(&["node", bin, "start"]).exe(NODE).cwd(LEDGERLY);
         linux.listen(3001, 3000);
         let stray = look(&linux, &[]).strays.remove(0);
