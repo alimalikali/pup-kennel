@@ -87,8 +87,8 @@ Sleep freezes the unit's cgroup (`FreezeUnit`). The processes get no processor t
 memory and open files. After a minute asleep, `memory.reclaim` moves the memory to swap, if there is enough
 free swap.
 
-A frozen server cannot answer, but the kernel still accepts connections for it. `kennel watch` looks every
-50 ms and thaws the project when
+A frozen server cannot answer, but the kernel still accepts connections for it. `kennel watch` notices within a
+quarter of a second that a project fell asleep. From then on it looks every 50 ms and thaws the project when
 
 - a connection waits in the listener's queue, or
 - a connection that was already open when the project fell asleep receives at least 100 bytes at once, or holds

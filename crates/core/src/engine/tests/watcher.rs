@@ -117,6 +117,17 @@ fn wakes_a_project_as_soon_as_somebody_visits_it() {
 }
 
 #[test]
+fn wakes_a_project_soon_that_just_fell_asleep() {
+    let night = Night::with(&[ledgerly(), portfolio()]);
+    night.at(5_010, |linux| {
+        unit(linux, "ledgerly", |unit| unit.frozen = true);
+        knock(linux, "ledgerly");
+    });
+    night.expect(5_310, "ledgerly", false).stop_at(9_000);
+    night.watch().unwrap();
+}
+
+#[test]
 fn does_not_forget_a_visitor_when_the_project_does_not_wake_up_at_once() {
     let night = Night::with_a_sleeper();
     fail(&night.linux, "wake ledgerly", 2);
@@ -304,9 +315,9 @@ fn stays_for_a_project_that_falls_asleep_at_the_last_moment() {
 fn stays_while_somebody_is_about_to_need_it() {
     let night = Night::with(&[portfolio()]);
     let clock = night.clock.clone();
-    let check = Box::new(move || clock.now() >= Duration::from_millis(14_500));
+    let check = Box::new(move || clock.now() >= Duration::from_millis(14_600));
     night.watcher().with_exit_check(check).run(&night.stop).unwrap();
-    assert_eq!(night.clock.now(), Duration::from_secs(15));
+    assert_eq!(night.clock.now(), Duration::from_millis(14_750), "it asks again a quarter of a second later");
 }
 
 #[test]

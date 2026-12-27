@@ -72,7 +72,7 @@ impl Default for WatcherTiming {
     fn default() -> Self {
         Self {
             visit: Duration::from_millis(50),
-            round: Duration::from_secs(1),
+            round: Duration::from_millis(250),
             reclaim_after: Duration::from_secs(60),
             linger: Duration::from_secs(10),
         }
