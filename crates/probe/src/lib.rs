@@ -5,6 +5,15 @@ mod cgroups;
 mod files;
 mod holders;
 mod net_files;
+mod probe;
 mod processes;
 mod sock_diag;
+mod sockets;
 mod stat;
+
+pub use probe::KernelProbe;
+
+/// The user who runs this program.
+pub fn current_uid() -> u32 {
+    rustix::process::getuid().as_raw()
+}
