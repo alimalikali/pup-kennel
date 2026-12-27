@@ -203,6 +203,7 @@ fn the_main_port_is_the_one_people_visit() {
         (vec!["node", "server.js"], vec![9229, 40001, 5000, 3000], [3000, 5000, 9229, 40001]),
         (vec!["node", "server.js", "--port=5000"], vec![9229, 40001, 5000, 3000], [5000, 3000, 9229, 40001]),
         (vec!["node", "server.js"], vec![9230, 9229, 40001, 40000], [40000, 9229, 9230, 40001]),
+        (vec!["node", "--inspect=9229", "app.js"], vec![9229, 40001, 5000, 3000], [3000, 5000, 9229, 40001]),
     ] {
         let linux = FakeLinux::new();
         linux.process(3000, 900, "node").args(&args).exe(NODE).cwd(LEDGERLY);

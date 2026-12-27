@@ -237,6 +237,18 @@ mod waiting {
     }
 
     #[test]
+    fn not_for_the_port_of_a_debugger() {
+        for saved in [Some(3000), None] {
+            let (laptop, kennel) = quiet(saved);
+            laptop.at(100, |linux| listen(linux, 9229)).at(2_500, |linux| listen(linux, 3000));
+            assert_eq!(wait(&kennel).unwrap(), Ready::On(port(3000)), "{saved:?}");
+        }
+        let (laptop, kennel) = quiet(None);
+        laptop.at(100, |linux| listen(linux, 9229));
+        assert_eq!(wait(&kennel).unwrap(), Ready::WithoutPort);
+    }
+
+    #[test]
     fn not_for_a_port_when_none_is_saved() {
         let (laptop, kennel) = quiet(None);
         laptop.at(1_000, |linux| listen(linux, 4000));

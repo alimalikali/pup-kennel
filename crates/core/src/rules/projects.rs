@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use super::{look::Look, ports::main_first};
+use super::{
+    look::Look,
+    ports::{is_for_visitors, main_first},
+};
 use crate::{Port, PortRow, Project, ProjectState, ProjectView, Stray, Unit};
 
 /// A project without a saved port counts as awake after this time. Until then it may still end with an
@@ -41,7 +44,8 @@ fn running(look: &Look<'_>, project: &Project, unit: &Unit) -> ProjectView {
     let is_open = if project.uses_containers() && project.port.is_some() {
         by_containers.is_some()
     } else {
-        !ports.is_empty() || (project.port.is_none() && is_settled)
+        ports.iter().any(|&port| is_for_visitors(port, project.port))
+            || (project.port.is_none() && is_settled)
     };
     let state = match (unit.frozen, is_open) {
         (true, _) => ProjectState::Asleep,

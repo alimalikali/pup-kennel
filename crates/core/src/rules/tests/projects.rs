@@ -43,6 +43,27 @@ fn a_project_is_awake_once_it_listens() {
 }
 
 #[test]
+fn a_debugger_alone_does_not_make_a_project_awake() {
+    let api = project("API", "nest start --debug --watch", 3000);
+    let linux = running(&api, 60);
+    linux.listen(5000, 9229);
+    let view_now = view(&linux, &api);
+    assert_eq!((view_now.state, numbers(&view_now.ports)), (ProjectState::Starting, vec![9229]));
+
+    let worker = project("Worker", "node --inspect worker.js", None);
+    for (seconds, state) in [(2, ProjectState::Starting), (3, ProjectState::Awake)] {
+        let linux = running(&worker, seconds);
+        linux.listen(5000, 9229);
+        assert_eq!(view(&linux, &worker).state, state);
+    }
+
+    let debugger = project("Debugger", "node --inspect server.js", 9229);
+    let linux = running(&debugger, 1);
+    linux.listen(5000, 9229);
+    assert_eq!(view(&linux, &debugger).state, ProjectState::Awake, "it is the saved port");
+}
+
+#[test]
 fn a_project_without_a_port_is_awake_after_three_seconds() {
     let worker = project("Worker", "npm run jobs", None);
     assert_eq!(view(&running(&worker, 2), &worker).state, ProjectState::Starting);

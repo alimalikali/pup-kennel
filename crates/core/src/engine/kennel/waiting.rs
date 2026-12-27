@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::{Kennel, Ready, StartError};
 use crate::{
     ExitReason, Port, Project, ProjectId,
+    rules::is_for_visitors,
     traits::{ProbeError, SupervisorError},
 };
 
@@ -38,9 +39,10 @@ impl Kennel {
             let is_same = |(cpu_usec, at)| cpu_usec == unit.cpu_usec && now.saturating_sub(at) < LOOK_AFTER;
             if !seen.is_some_and(is_same) {
                 seen = Some((unit.cpu_usec, now));
-                let open = self.look(|_, overview| {
+                let open: Vec<Port> = self.look(|_, overview| {
                     let view = overview.projects.into_iter().find(|view| view.project.id == *id);
-                    view.map(|view| view.ports).unwrap_or_default()
+                    let ports = view.map(|view| view.ports).unwrap_or_default().into_iter();
+                    ports.filter(|&port| is_for_visitors(port, project.port)).collect()
                 })?;
                 if open != ports {
                     (ports, came_at) = (open, now);
