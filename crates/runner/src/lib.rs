@@ -5,3 +5,6 @@ mod cgroup;
 mod log;
 mod names;
 mod screen;
+mod terminator;
+
+pub use terminator::PidfdTerminator;
