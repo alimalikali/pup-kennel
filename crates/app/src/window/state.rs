@@ -13,6 +13,7 @@ use crate::{
         ports::ports,
         readings::{History, readings},
         search::{Does, answers},
+        sentence::sentence,
     },
     ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, Opened, PortItem, Reading, Trouble},
 };
@@ -451,7 +452,7 @@ impl State {
         };
         let left_running = entries::strays(self.strays(true), &self.running, overview.taken_at);
         View {
-            headline: overview.headline.text.clone(),
+            headline: sentence(&overview.headline.text),
             mood: match overview.headline.mood {
                 Mood::Calm => ui::Mood::Calm,
                 Mood::Watch => ui::Mood::Watch,

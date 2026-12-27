@@ -4,7 +4,7 @@ use kennel_core::words::one_line;
 
 use crate::{
     messages::{Offer, Outcome, Task},
-    present::log::last_lines,
+    present::{log::last_lines, sentence::sentence},
     ui::Trouble,
 };
 
@@ -45,7 +45,7 @@ pub struct Notices {
 impl Notices {
     /// Say for a few seconds what was done.
     pub fn say(&mut self, text: &str) {
-        self.done = one_line(text);
+        self.done = sentence(text);
         self.count += 1;
     }
 
@@ -76,7 +76,7 @@ impl Notices {
                 self.began(task);
                 self.failures.push(Failure {
                     about: About::Task(task.clone()),
-                    message: one_line(message),
+                    message: sentence(message),
                     output: last_lines(lines, MOST_LINES),
                     offer: offer.clone(),
                 });
@@ -88,7 +88,7 @@ impl Notices {
     pub fn warn(&mut self, message: &str) {
         self.failures.push(Failure {
             about: About::Other,
-            message: message.to_owned(),
+            message: sentence(message),
             output: String::new(),
             offer: None,
         });
@@ -108,7 +108,7 @@ impl Notices {
     fn lasts(&mut self, about: About, problem: Option<&str>) {
         self.failures.retain(|failure| failure.about != about);
         if let Some(problem) = problem {
-            let failure = Failure { about, message: one_line(problem), output: String::new(), offer: None };
+            let failure = Failure { about, message: sentence(problem), output: String::new(), offer: None };
             self.failures.push(failure);
         }
     }
@@ -199,6 +199,17 @@ mod tests {
         assert_eq!(notices.trouble().message, "Can't read /proc");
         notices.looked(None);
         assert_eq!(notices.trouble().message, "a failed");
+    }
+
+    #[test]
+    fn a_name_in_urdu_does_not_turn_the_sentence_around() {
+        let mut notices = Notices::default();
+        notices.say("میرا منصوبہ listens on port 3000");
+        assert_eq!(notices.done().0, "\u{200e}میرا منصوبہ listens on port 3000");
+        notices.ended(&start("a"), &failed("\"میرا منصوبہ\" is not running"));
+        assert_eq!(notices.trouble().message, "\u{200e}\"میرا منصوبہ\" is not running");
+        notices.say("Ledgerly listens on port 3000");
+        assert_eq!(notices.done().0, "Ledgerly listens on port 3000");
     }
 
     #[test]
