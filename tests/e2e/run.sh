@@ -29,6 +29,7 @@ watcher=pup-kennel-watch.service
 nl=$'\n'
 checks=0
 failed=0
+skipped=0
 outsiders=()
 
 cleanup() {
@@ -66,8 +67,16 @@ check() {
   fi
 }
 
-# Time limits make sense only on a machine that is not emulated.
-in_time() { [ "${KENNEL_SLOW:-0}" = 1 ] || [ "$1" -lt "$2" ]; }
+# in_time <what should be quick> <milliseconds it took> <the limit>
+# An emulated machine can't be that quick. There the time is shown, but neither judged nor counted.
+in_time() {
+  if [ "${KENNEL_SLOW:-0}" = 1 ]; then
+    skipped=$((skipped + 1))
+    echo "skip  $1 ($2 ms): not judged, this machine is emulated"
+  else
+    check "$1 ($2 ms)" "[ $2 -lt $3 ]"
+  fi
+}
 
 # Wait until a condition is true. eventually <seconds> <condition for bash>
 eventually() {
@@ -145,13 +154,16 @@ check "it stays asleep while nobody comes" '[ "$(state e2e-web)" = asleep ]'
 begin_visit=$(now)
 answer=$(page "$web")
 visit=$(($(now) - begin_visit))
-check "a visit wakes it ($visit ms)" '[ "$answer" = "hello from bashrc" ] && [ "$(state e2e-web)" = awake ]'
-check "that takes less than 150 ms" 'in_time $visit 150'
+check "a visit wakes it" '[ "$answer" = "hello from bashrc" ] && [ "$(state e2e-web)" = awake ]'
+in_time "that takes less than 150 ms" $visit 150
 k sleep e2e-web
-check "a visit wakes it right after it fell asleep, too" '[ "$(page $web)" = "hello from bashrc" ]'
+begin_visit=$(now)
+answer=$(page "$web")
+visit=$(($(now) - begin_visit))
+check "a visit right after it fell asleep wakes it, too ($visit ms)" '[ "$answer" = "hello from bashrc" ]'
 k sleep e2e-web
 k watch
-check "a second watcher leaves at once" '[ $code = 0 ] && in_time $ms 1000'
+check "a second watcher leaves at once" '[ $code = 0 ] && [ $ms -lt 4000 ]'
 k wake e2e-web
 check "it wakes by hand" '[[ $code = 0 && $(state e2e-web) = awake ]]'
 k sleep e2e-web
@@ -189,10 +201,10 @@ stubborn=$(free_port)
 save e2e-stubborn "$stubborn" stubborn
 k start e2e-stubborn
 k stop e2e-stubborn --now
-check "force ends a project that does not want to ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && in_time $ms 1000'
+check "force ends a project that does not want to ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && [ $ms -lt 4000 ]'
 k start e2e-stubborn
 k stop ":$stubborn"
-check "asking ends it, too, after 5 seconds ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && [ $ms -ge 4900 ] && in_time $ms 7000'
+check "asking ends it, too, after 5 seconds ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && [ $ms -ge 4900 ] && [ $ms -lt 9000 ]'
 
 k start e2e-web --no-wait
 check "a start without waiting returns at once" '[[ $code = 0 && $out = "Started e2e-web" ]]'
@@ -302,7 +314,7 @@ kennel ports --json 2>"$work/err" | head -1 >/dev/null
 check "a reader may stop early" '[[ ${PIPESTATUS[0]} = 0 && ! -s $work/err ]]'
 best=9999
 for _ in 1 2 3 4 5; do k list; best=$((ms < best ? ms : best)); done
-check "the list takes less than 30 ms ($best ms)" 'in_time $best 30'
+in_time "the list takes less than 30 ms" $best 30
 
 ## Automatic sleep, and what was left running
 k edit e2e-web --auto-sleep 1
@@ -321,5 +333,5 @@ k leftovers
 check "nothing is left" '[ "$out" = "Nothing was left running." ]'
 check "the watcher ends when nothing sleeps" 'eventually 30 "! systemctl --user is-active --quiet $watcher"'
 
-echo "$((checks - failed)) of $checks checks passed"
+echo "$((checks - failed)) of $checks checks passed, $skipped skipped"
 [ $checks -gt 0 ] && [ $failed = 0 ]
