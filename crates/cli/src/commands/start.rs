@@ -1,7 +1,9 @@
 //! Starting projects, and waiting until they listen.
 
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal, Read, Write},
+    os::unix::net::UnixStream,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -10,6 +12,7 @@ use kennel_core::{
     engine::{Kennel, Ready, StartError, StartOptions},
     words::{self, one_line},
 };
+use signal_hook::{consts::SIGINT, low_level};
 
 use super::{find, stop::not_closed};
 use crate::{
@@ -64,6 +67,8 @@ pub fn until_ready(
     page: &mut Page,
 ) -> Result<Option<Port>, Failure> {
     let name = one_line(&project.name);
+    // Without this, Ctrl+C ends the command just as well, only without a word.
+    let _ = explain_ctrl_c(format!("{name} keeps running. To stop it, run: kennel stop {}", project.id));
     let ready = kennel.wait_until_ready(&project.id, TIME_TO_LISTEN);
     match ready.map_err(|problem| not_started(problem, project))? {
         Ready::On(port) => {
@@ -120,32 +125,48 @@ pub fn not_started(problem: StartError, project: &Project) -> Failure {
     }
 }
 
-/// One line that says what a person waits for. It is gone when the wait is over.
-pub struct Waiting {
-    is_shown: bool,
+/// Ctrl+C ends only the wait, not what somebody waits for. Say so before it ends the command.
+fn explain_ctrl_c(what_goes_on: String) -> io::Result<()> {
+    let (mut pressed, press) = UnixStream::pair()?;
+    low_level::pipe::register(SIGINT, press)?;
+    thread::spawn(move || {
+        if pressed.read_exact(&mut [0]).is_ok() {
+            erase_line();
+            let _ = writeln!(io::stderr(), "{what_goes_on}");
+            // A script that runs this command ends, too, only when the signal itself ends it.
+            let _ = low_level::emulate_default_handler(SIGINT);
+        }
+    });
+    Ok(())
 }
+
+/// One line that says what a person waits for. It is gone when the wait is over.
+pub struct Waiting;
 
 impl Waiting {
     pub fn for_start_of(project: &Project) -> Self {
-        let is_shown = io::stderr().is_terminal();
-        if is_shown {
+        if io::stderr().is_terminal() {
             let what = match project.port {
                 Some(port) => format!("to listen on port {port}"),
                 None => "to start".to_owned(),
             };
             let line = format!("Waiting for {} {what}…", one_line(&project.name));
-            // In one row, because only one is erased.
-            let _ = write!(io::stderr(), "{}", cut(&line, columns(io::stderr()).saturating_sub(1)));
+            // In one row, also with the ^C that a terminal adds, because only one is erased.
+            let _ = write!(io::stderr(), "{}", cut(&line, columns(io::stderr()).saturating_sub(3)));
         }
-        Self { is_shown }
+        Self
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        if self.is_shown {
-            // Back to the first column, and erase the line.
-            let _ = write!(io::stderr(), "\r\x1b[K");
-        }
+        erase_line();
+    }
+}
+
+fn erase_line() {
+    if io::stderr().is_terminal() {
+        // Back to the first column, and erase the line.
+        let _ = write!(io::stderr(), "\r\x1b[K");
     }
 }

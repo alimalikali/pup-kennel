@@ -212,6 +212,10 @@ check "asking ends it, too, after 5 seconds ($ms ms)" '[ $code = 0 ] && ! is_ope
 k start e2e-web --no-wait
 check "a start without waiting returns at once" '[[ $code = 0 && $out = "Started e2e-web" ]]'
 eventually 20 "is_open $web"
+k add "$(folder e2e-slow)" --name e2e-slow --command "sleep 60" --port "$(free_port)"
+said=$(timeout --preserve-status --signal=INT 3 kennel start e2e-slow 2>&1; echo "code $?")
+check "Ctrl+C ends only the wait for a start, and says so" '[[ $said = *"run: kennel stop e2e-slow${nl}code 130" && $(state e2e-slow) = starting ]]'
+k stop e2e-slow
 k stop e2e-web e2e-stubborn "$web" nobody
 check "several are stopped, and each problem is said" '[[ $code = 1 && $out = "Stopped e2e-web" && $err = *"\"e2e-stubborn\" is not running"*"port $web"*"\"nobody\""* ]]'
 (kennel start e2e-web; echo $?) >"$work/first" 2>&1 &

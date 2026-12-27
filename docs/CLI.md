@@ -10,7 +10,7 @@ beginning of either when only one project fits. Only `kennel remove` wants the w
 | `kennel ports` | Every port in use and who holds it |
 | `kennel status` | The laptop: processor, memory, disk, network, temperature, battery, and who uses the memory |
 | `kennel leftovers` | Dev servers that were left running. `--stop` stops them all |
-| `kennel start <project>` | Start it and wait until it listens. `--no-wait` returns at once. `--take-port` stops whoever holds its port first |
+| `kennel start <project>` | Start it and wait until it listens. Ctrl+C ends only the wait. `--no-wait` returns at once. `--take-port` stops whoever holds its port first |
 | `kennel stop <project or port>` | Stop a project, or close a port: `kennel stop 3000`. A number is always a port. Takes several at once. `--now` forces it. `--yes` also stops a program that is not a dev server |
 | `kennel restart <project>` | Stop it if it runs, and start it again |
 | `kennel sleep <project>` | Put it to sleep. It wakes when somebody opens its page |
