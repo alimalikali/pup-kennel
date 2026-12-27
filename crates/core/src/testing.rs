@@ -78,6 +78,8 @@ pub struct State {
     pub failures: Vec<Exit>,
     /// What projects printed.
     pub logs: HashMap<ProjectId, Vec<String>>,
+    /// The folder where [`Supervisor::log_path`] says that the files with it are. Nothing writes there.
+    pub logs_in: PathBuf,
     /// Every change that was asked for, in order, such as `start ledgerly`.
     pub calls: Vec<String>,
     /// Projects that start without ever listening on their port.
@@ -163,6 +165,7 @@ impl Default for FakeLinux {
             units: Vec::new(),
             failures: Vec::new(),
             logs: HashMap::new(),
+            logs_in: PathBuf::from(HOME).join(".local/state/pup-kennel/logs"),
             calls: Vec::new(),
             silent: false,
             immortal: Vec::new(),
@@ -530,7 +533,7 @@ impl Supervisor for FakeLinux {
     }
 
     fn log_path(&self, project: &ProjectId) -> PathBuf {
-        PathBuf::from(HOME).join(".local/state/pup-kennel/logs").join(format!("{project}.log"))
+        self.state().logs_in.join(format!("{project}.log"))
     }
 
     fn trim_log(&self, project: &ProjectId) -> Result<(), SupervisorError> {
