@@ -207,6 +207,31 @@ fn keeps_a_project_awake_while_it_works() {
 }
 
 #[test]
+fn counts_anew_when_a_project_was_started_again() {
+    let night = Night::with(&[drowsy(ledgerly(), 10)]);
+    // So fast that no look finds it stopped.
+    night.at(8 * MINUTE + 500, |linux| {
+        let number = unit(linux, "ledgerly", |unit| {
+            unit.cgroup_id += 1000;
+            unit.cgroup_id
+        });
+        linux.state().snapshot.listeners.iter_mut().for_each(|listener| listener.cgroup_id = number);
+    });
+    night.expect(18 * MINUTE - 6_000, "ledgerly", false).expect(18 * MINUTE + 6_000, "ledgerly", true);
+    night.stop_at(19 * MINUTE).watch().unwrap();
+}
+
+#[test]
+fn puts_a_project_to_sleep_that_only_works_for_a_moment_now_and_then() {
+    // What turbo does while nobody uses it. Vite is similar, with a third of that every half minute.
+    let night = Night::with(&[drowsy(ledgerly(), 10)]);
+    for burst in 1..40 {
+        night.at(burst * 15_000 + 500, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 85_000));
+    }
+    night.expect(10 * MINUTE + 6_000, "ledgerly", true).stop_at(11 * MINUTE).watch().unwrap();
+}
+
+#[test]
 fn keeps_a_project_awake_while_nobody_could_wake_it_or_visitors_can_not_be_counted() {
     let night = Night::with(&[]);
     night.linux.state().silent = true;

@@ -99,8 +99,10 @@ watcher first, checks again after freezing, and wakes the project if there is no
 also wakes every sleeping project: systemd runs `kennel wake --all` after it, even when Linux killed it.
 
 Automatic sleep is off until it is turned on per project. The project then sleeps after the chosen minutes with
-no visitor connected and less than 2% processor use. That is only for a project that listens on a port: nobody
-could visit another one, so nothing would wake it. While visitors can't be counted, every project stays awake.
+no visitor connected and less than 2% processor use. That is measured by the minute, because Vite, `turbo` and
+others work for a moment now and then while nobody uses them. Automatic sleep is only for a project that listens
+on a port: nobody could visit another one, so nothing would wake it. While visitors can't be counted, every
+project stays awake.
 
 Projects that start containers can't sleep, because the containers run outside the unit. Neither can a project
 that Kennel did not start, until it is restarted with Kennel.
