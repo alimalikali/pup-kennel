@@ -9,7 +9,6 @@ use std::{
 };
 
 use kennel_core::ProjectId;
-use rustix::fs::{FlockOperation, flock};
 
 use crate::screen;
 
@@ -81,8 +80,7 @@ impl Logs {
         let open = OpenOptions::new().read(true).write(true).open(self.path(project));
         let Some(log) = unless_missing(open)? else { return Ok(()) };
         // Two at once would each move what the other one moved already.
-        if log.metadata()?.len() <= TOO_LONG || flock(&log, FlockOperation::NonBlockingLockExclusive).is_err()
-        {
+        if log.metadata()?.len() <= TOO_LONG || log.try_lock().is_err() {
             return Ok(());
         }
         let length = log.metadata()?.len();
