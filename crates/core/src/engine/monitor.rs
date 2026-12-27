@@ -84,10 +84,17 @@ impl Monitor {
     /// Kennel, at most every five seconds. No look calls a dev server left running before its
     /// visitors were counted.
     pub fn look(&mut self) -> Result<Overview, LookError> {
+        let (overview, mistake) = self.look_past_mistakes()?;
+        mistake.map_or(Ok(overview), |mistake| Err(mistake.into()))
+    }
+
+    /// The same, but a mistake in the file of the saved projects doesn't end it. The projects from before
+    /// count then, and the mistake comes along.
+    pub fn look_past_mistakes(&mut self) -> Result<(Overview, Option<StoreError>), LookError> {
         let now = self.clock.now();
         self.eyes.refresh(now)?;
         let units = self.supervisor.units()?;
-        self.saved.refresh()?;
+        let mistake = self.saved.refresh().err();
         self.past.processor.look(units.iter(), now);
         self.learn_how_projects_ended(&units);
         if self.stray_ports.is_empty() {
@@ -109,7 +116,7 @@ impl Monitor {
         if let Some(sentence) = self.sentence.choose(sentences) {
             overview.headline = sentence;
         }
-        Ok(overview)
+        Ok((overview, mistake))
     }
 
     /// Say that a project failed to start. The next look asks systemd about it: it may have started and ended

@@ -253,6 +253,18 @@ mod problems {
     }
 
     #[test]
+    fn with_the_projects_file_need_not_hide_the_laptop() {
+        let (laptop, _, mut monitor) = Laptop::with_ledgerly();
+        assert!(monitor.look_past_mistakes().unwrap().1.is_none());
+        fs::write(laptop.home.path().join("projects.toml"), "version = 1\n[[project]\n").unwrap();
+        for _ in 0..2 {
+            let (overview, mistake) = monitor.look_past_mistakes().unwrap();
+            assert_eq!(overview.projects.len(), 1, "the projects from before");
+            assert!(matches!(mistake, Some(StoreError::Broken { .. })));
+        }
+    }
+
+    #[test]
     fn with_the_kernel_or_systemd_are_told() {
         let (laptop, _, mut monitor) = Laptop::with_ledgerly();
         for (what, times) in [("refresh", 1), ("units", 1)] {
