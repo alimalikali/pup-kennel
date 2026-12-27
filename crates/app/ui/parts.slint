@@ -1,0 +1,287 @@
+import { Metal } from "data.slint";
+import { Reveal, Theme } from "theme.slint";
+
+// A thin line between things. Rounded to whole pixels of the screen, so that all lines are equally thick at
+// scales like 1.25 and 1.5 too. What changes near it keeps a distance of one pixel: at such scales Slint would
+// wipe out the line together with something that touches it, and not draw it again.
+export component Hairline inherits Rectangle {
+    height: round(1px / 1phx) * 1phx;
+    background: Theme.line;
+}
+
+// What pressing a button means.
+export enum Weight { plain, main, go, wake, end, quiet, quiet-end }
+
+// Fills its parent and draws a ring around it.
+export component FocusRing inherits Rectangle {
+    in property <length> radius: 7px;
+
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: root.width + 8px;
+        height: root.height + 8px;
+        border-width: 2px;
+        border-radius: root.radius + 4px;
+        border-color: Theme.chalk;
+    }
+}
+
+export component PushButton inherits Rectangle {
+    in property <string> text;
+    // It lies on a board, so its own face has to be lighter.
+    in property <bool> on-board;
+    in property <string> label: text;
+    in property <Weight> weight;
+    in property <bool> enabled: true;
+    in property <length> side: 15px;
+    in property <length> text-size: 15px;
+    // A longer text is cut.
+    in property <length> longest: 1000px;
+    out property <bool> has-focus: scope.has-focus;
+    callback clicked;
+
+    public function take-focus() {
+        scope.focus();
+    }
+
+    property <bool> is-quiet: weight == Weight.quiet || weight == Weight.quiet-end;
+    property <color> face: weight == Weight.go ? Theme.meadow
+        : weight == Weight.wake ? Theme.dusk
+        : weight == Weight.end ? Theme.coral
+        : weight == Weight.main ? Theme.chalk
+        : on-board ? Theme.rim
+        : Theme.board;
+    property <color> ink: weight == Weight.go ? Theme.meadow-ink
+        : weight == Weight.wake ? Theme.dusk-ink
+        : weight == Weight.end ? Theme.coral-ink
+        : weight == Weight.main ? Theme.field
+        : weight == Weight.quiet ? Theme.mist
+        : weight == Weight.quiet-end ? Theme.coral
+        : Theme.chalk;
+
+    height: 34px;
+    width: min(words.preferred-width + 2 * side, longest);
+    horizontal-stretch: 0;
+    border-radius: 7px;
+    background: touch.pressed ? face.darker(15%)
+        : touch.has-hover ? (is-quiet ? face : face.brighter(20%))
+        : is-quiet ? face.with-alpha(0) : face;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: Theme.quick; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    words := Text {
+        x: root.side;
+        width: parent.width - 2 * root.side;
+        height: parent.height;
+        text: root.text;
+        overflow: elide;
+        color: root.ink;
+        font-size: root.text-size;
+        font-weight: 500;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.show(root.absolute-position.y, root.height);
+            }
+        }
+    }
+
+    if scope.has-focus: FocusRing { }
+}
+
+// The name of a key.
+export component KeyCap inherits Rectangle {
+    in property <string> text <=> words.text;
+
+    width: words.preferred-width + 18px;
+    height: 23px;
+    border-width: 1px;
+    border-color: Theme.rim;
+    border-radius: 5px;
+
+    words := Text {
+        color: Theme.mist;
+        font-size: 14px;
+        font-weight: 500;
+        accessible-role: none;
+    }
+}
+
+// The dog tag with a port on it.
+export component Tag inherits Rectangle {
+    in property <string> port;
+    in property <Metal> metal;
+
+    property <bool> filled: metal == Metal.project || metal == Metal.stray;
+    property <color> face: metal == Metal.project || metal == Metal.starting ? Theme.brass
+        : metal == Metal.stray ? Theme.coral
+        : metal == Metal.asleep ? Theme.dusk
+        : Theme.edge;
+    property <color> ink: metal == Metal.project ? Theme.brass-ink
+        : metal == Metal.stray ? Theme.coral-ink
+        : metal == Metal.asleep ? Theme.dusk
+        : metal == Metal.starting ? Theme.brass
+        : Theme.mist;
+
+    width: 78px;
+    height: 32px;
+    border-top-left-radius: 9px;
+    border-bottom-left-radius: 9px;
+    border-top-right-radius: 16px;
+    border-bottom-right-radius: 16px;
+    background: filled ? face : transparent;
+    border-width: filled ? 0px : 2px;
+    border-color: face;
+
+    // The hole for the ring.
+    Rectangle {
+        x: 8px;
+        y: 11.5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: root.filled ? Theme.field : root.face;
+    }
+
+    // Five digits need a little less size and a little more distance from the hole.
+    property <bool> is-long: port.character-count > 4;
+    Text {
+        x: root.is-long ? 17px : 15px;
+        width: 78px - self.x;
+        height: parent.height;
+        text: root.port;
+        color: root.ink;
+        font-family: Theme.tag-font;
+        font-size: root.is-long ? 18px : 20px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+// The headline of a section, with room for a note and a button.
+export component Heading inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> note;
+
+    height: 34px;
+    spacing: 10px;
+
+    Text {
+        text: root.text;
+        color: Theme.chalk;
+        font-size: 17px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-stretch: 0;
+        accessible-label: root.note == "" ? root.text : root.text + ". " + root.note;
+    }
+
+    Text {
+        text: root.note;
+        color: Theme.mist;
+        font-size: 15px;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    @children
+}
+
+export component Switch inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> on;
+    callback toggled;
+
+    height: 34px;
+    spacing: 11px;
+
+    VerticalLayout {
+        alignment: center;
+        track := Rectangle {
+            width: 36px;
+            height: 20px;
+            border-radius: 10px;
+            background: root.on ? Theme.meadow : Theme.edge;
+            animate background { duration: Theme.quick; }
+
+            Rectangle {
+                x: root.on ? 19px : 3px;
+                y: 3px;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: root.on ? Theme.meadow-ink : Theme.chalk;
+                animate x { duration: Theme.quick; }
+            }
+
+            scope := FocusScope {
+                focus-on-click: false;
+                accessible-role: switch;
+                accessible-label: root.text;
+                accessible-checkable: true;
+                accessible-checked: root.on;
+                accessible-action-default => { root.toggled(); }
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == " ") {
+                        root.toggled();
+                        return accept;
+                    }
+                    return reject;
+                }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        Reveal.show(track.absolute-position.y, track.height);
+                    }
+                }
+            }
+
+            if scope.has-focus: FocusRing { radius: 10px; }
+
+            TouchArea {
+                x: -4px;
+                y: -7px;
+                width: root.width + 8px;
+                height: 34px;
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.mist;
+        font-size: 15px;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}

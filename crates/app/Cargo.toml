@@ -12,16 +12,43 @@ publish.workspace = true
 name = "pup-kennel"
 path = "src/main.rs"
 
+[features]
+# The window with a pretend laptop: `pup-kennel --demo`. Not part of the released program.
+demo = ["kennel-core/testing", "dep:png"]
+
 [dependencies]
 futures-core.workspace = true
 kennel-core.workspace = true
 kennel-probe.workspace = true
 kennel-runner.workspace = true
+png = { workspace = true, optional = true }
+slint.workspace = true
 thiserror.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+kennel-core = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 
-[lints]
-workspace = true
+[build-dependencies]
+slint-build.workspace = true
+
+# The same as in the workspace, except that `unsafe_code` is denied and not forbidden: the code that Slint
+# generates allows it for itself, and the compiler refuses that under `forbid`. Cargo can't inherit the
+# table and change one line.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+unwrap_used = "warn"

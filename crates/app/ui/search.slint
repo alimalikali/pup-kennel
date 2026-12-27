@@ -1,0 +1,170 @@
+import { Action, Found } from "data.slint";
+import { LineInput } from "input.slint";
+import { KeyCap } from "parts.slint";
+import { Actions } from "rows.slint";
+import { Theme } from "theme.slint";
+
+// The box at the top of the window.
+export component SearchBox inherits Rectangle {
+    out property <string> typed: input.text;
+    callback edited(text: string);
+    // Select an answer further down, or up with a negative number.
+    callback step(by: int);
+    // Do what the selected answer says.
+    callback press;
+
+    public function take-focus() {
+        input.take-focus();
+    }
+
+    // What is typed next replaces this text.
+    public function type-in(text: string) {
+        input.type-in(text);
+    }
+
+    height: 46px;
+    border-radius: 8px;
+    background: Theme.board;
+    border-width: input.has-focus ? 2px : 0px;
+    border-color: Theme.mist.with-alpha(70%);
+
+    accessible-role: text-input;
+    accessible-label: "Search";
+    accessible-placeholder-text: input.placeholder;
+    accessible-value: root.typed;
+    accessible-action-set-value(text) => { root.edited(text); }
+
+    TouchArea {
+        mouse-cursor: text;
+        clicked => { input.take-focus(); }
+    }
+
+    input := LineInput {
+        x: 17px;
+        width: cap.x - 12px - self.x;
+        placeholder: "Type a port, a project or an app";
+        text-size: 17px;
+        edited(text) => { root.edited(text); }
+        pressed(event) => {
+            if (event.text == Key.UpArrow) {
+                root.step(-1);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.step(1);
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                // Holding the key down must not answer a question that just came up.
+                if (!event.repeat) {
+                    root.press();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    cap := KeyCap {
+        x: parent.width - self.width - 12px;
+        text: root.typed == "" ? "Ctrl K" : "Esc";
+    }
+}
+
+// What fits the typed text, over the page.
+export component Answers inherits Rectangle {
+    in property <[Found]> answers;
+    in property <int> selected;
+    callback select(index: int);
+    callback press(index: int);
+    callback act(index: int, action: Action);
+
+    property <length> line-height: 54px;
+
+    height: root.answers.length * root.line-height + 12px;
+    border-radius: 8px;
+    background: Theme.board;
+    border-width: 1px;
+    border-color: Theme.rim;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: Theme.shadow;
+    accessible-role: list;
+    accessible-label: "Answers";
+
+    // The page below doesn't scroll or react.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    for answer[index] in root.answers: line := Rectangle {
+        property <bool> is-selected: index == root.selected;
+
+        x: 6px;
+        y: 6px + index * root.line-height;
+        width: root.width - 12px;
+        height: root.line-height;
+        border-radius: 6px;
+        background: self.is-selected && answer.acts ? Theme.lifted : transparent;
+
+        accessible-role: list-item;
+        accessible-label: answer.title + ". " + answer.detail;
+        accessible-item-selectable: true;
+        accessible-item-selected: self.is-selected;
+        accessible-action-default => { root.press(index); }
+
+        TouchArea {
+            mouse-cursor: answer.acts ? MouseCursor.pointer : MouseCursor.default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.move) {
+                    root.select(index);
+                }
+            }
+            clicked => { root.press(index); }
+        }
+
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 14px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: answer.title;
+                    color: answer.asks ? Theme.coral : Theme.chalk;
+                    font-size: 17px;
+                    font-weight: 500;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                if answer.detail != "": Text {
+                    text: answer.detail;
+                    color: Theme.mist;
+                    font-size: 15px;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+
+            if line.is-selected: VerticalLayout {
+                alignment: center;
+                Actions {
+                    entry: answer.project;
+                    on-board: true;
+                    act(action, by-keyboard) => {
+                        root.act(index, action);
+                    }
+                }
+            }
+
+            if line.is-selected && answer.acts: VerticalLayout {
+                alignment: center;
+                KeyCap { text: "Enter"; }
+            }
+        }
+    }
+}

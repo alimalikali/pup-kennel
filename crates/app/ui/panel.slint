@@ -1,0 +1,15 @@
+// The icon in the desktop's panel.
+export component PanelIcon inherits SystemTrayIcon {
+    callback open;
+    callback quit;
+
+    icon: @image-url("../../../assets/icons/48.png");
+    title: "Pup Kennel";
+    tooltip: "Pup Kennel";
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem { title: "Open Pup Kennel"; activated => { root.open(); } }
+        MenuItem { title: "Quit"; activated => { root.quit(); } }
+    }
+}

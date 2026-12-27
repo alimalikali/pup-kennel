@@ -29,6 +29,8 @@ pub enum Request {
     OpenPage(Port),
     /// Open a folder in the file manager.
     OpenFolder(PathBuf),
+    /// Open the file with everything a project printed, in the program that shows text files.
+    OpenLog(ProjectId),
 }
 
 /// How often the worker looks at the laptop.
