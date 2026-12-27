@@ -1,0 +1,32 @@
+import "../../../assets/fonts/Barlow-Regular.ttf";
+import "../../../assets/fonts/Barlow-Medium.ttf";
+import "../../../assets/fonts/Barlow-SemiBold.ttf";
+import "../../../assets/fonts/BarlowSemiCondensed-SemiBold.ttf";
+
+// The colours and sizes of the window.
+export global Theme {
+    out property <color> field: #17232e;
+    out property <color> board: #203040;
+    out property <color> board-hover: #2a3d50;
+    out property <color> board-pressed: #1b2937;
+    out property <color> line: #2c3f50;
+    out property <color> edge: #435a6d;
+    out property <color> chalk: #eaf0f2;
+    out property <color> mist: #a3b5c1;
+    out property <color> brass: #edb63e;
+    out property <color> brass-ink: #2a1f05;
+    out property <color> meadow: #6cc9a1;
+    out property <color> meadow-ink: #08251a;
+    out property <color> dusk: #a9b2ee;
+    out property <color> dusk-ink: #161b3d;
+    out property <color> coral: #f0907b;
+    out property <color> coral-ink: #3a0f06;
+
+    out property <string> font: "Barlow";
+    out property <string> tag-font: "Barlow Semi Condensed";
+    out property <length> margin: 26px;
+    out property <duration> quick: 140ms;
+}
+
+// What a colour says, wherever it is used.
+export enum Tone { plain, quiet, awake, asleep, warning, project, stray }

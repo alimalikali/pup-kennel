@@ -1,0 +1,31 @@
+import { Theme, Tone } from "theme.slint";
+import { PushButton } from "parts.slint";
+import { ProjectLine, ProjectRow } from "rows.slint";
+
+export { Tone, ProjectRow }
+
+export component AppWindow inherits Window {
+    in property <string> headline;
+    in property <[ProjectRow]> projects;
+
+    title: "Pup Kennel";
+    background: Theme.field;
+    default-font-family: Theme.font;
+    preferred-width: 1000px;
+    preferred-height: 780px;
+    min-width: 720px;
+    min-height: 480px;
+
+    VerticalLayout {
+        padding: Theme.margin;
+        alignment: start;
+        Text {
+            text: root.headline;
+            color: Theme.chalk;
+            font-size: 27px;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+        for project in root.projects: ProjectLine { project: project; }
+    }
+}

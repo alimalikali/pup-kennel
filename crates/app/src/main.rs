@@ -4,4 +4,14 @@
 
 mod messages;
 
-fn main() {}
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
+mod ui {
+    slint::include_modules!();
+}
+
+use slint::ComponentHandle as _;
+
+fn main() -> Result<(), slint::PlatformError> {
+    let app = ui::AppWindow::new()?;
+    app.run()
+}

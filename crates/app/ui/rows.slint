@@ -1,0 +1,111 @@
+import { Theme, Tone } from "theme.slint";
+import { PushButton, Tag } from "parts.slint";
+
+export struct ProjectRow {
+    id: string,
+    tag: string,
+    tag-tone: Tone,
+    name: string,
+    lead: string,
+    lead-tone: Tone,
+    rest: string,
+    memory: string,
+    processor: string,
+    can-start: bool,
+    can-open: bool,
+    can-sleep: bool,
+    can-wake: bool,
+    can-stop: bool,
+    can-edit: bool,
+    busy: bool,
+}
+
+export component ProjectLine inherits Rectangle {
+    in property <ProjectRow> project;
+
+    height: 57px;
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    HorizontalLayout {
+        y: 1px;
+        height: 56px;
+
+        VerticalLayout {
+            width: 104px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: start;
+                Tag { text: root.project.tag; tone: root.project.tag-tone; }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.project.name;
+                color: Theme.chalk;
+                font-size: 18px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                Text {
+                    text: root.project.lead;
+                    color: root.project.lead-tone == Tone.awake ? Theme.meadow
+                        : root.project.lead-tone == Tone.asleep ? Theme.dusk
+                        : root.project.lead-tone == Tone.warning ? Theme.coral
+                        : Theme.mist;
+                    font-size: 15px;
+                    horizontal-stretch: 0;
+                }
+                Text {
+                    text: root.project.rest;
+                    color: Theme.mist;
+                    font-size: 15px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            width: 190px;
+            Text {
+                text: root.project.memory;
+                color: Theme.chalk;
+                font-size: 15.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Text {
+                text: root.project.processor;
+                color: Theme.mist;
+                font-size: 15.5px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+
+        VerticalLayout {
+            width: 236px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if root.project.can-start: PushButton { text: "Start"; tone: Tone.awake; }
+                if root.project.can-wake: PushButton { text: "Wake"; tone: Tone.asleep; }
+                if root.project.can-open: PushButton { text: "Open"; }
+                if root.project.can-sleep: PushButton { text: "Sleep"; }
+                if root.project.can-edit: PushButton { text: "Edit"; }
+                if root.project.can-stop: PushButton { text: "Stop"; }
+            }
+        }
+    }
+}
