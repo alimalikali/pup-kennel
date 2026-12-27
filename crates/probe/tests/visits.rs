@@ -126,9 +126,13 @@ fn open_connections(sensor: &mut KernelVisitSensor, project: &ProjectId, id: u64
     let answered = web.accept().unwrap();
     let other = visit(web);
     let other_answered = web.accept().unwrap();
+    page.write_all(&[b'x'; 50]).unwrap();
+    sensor.attend(project, id).unwrap();
+    assert!(!visited(sensor), "a live-reload ping that came before the sensor looked");
     page.write_all(&[b'x'; 500]).unwrap();
     sensor.attend(project, id).unwrap();
-    assert!(!visited(sensor), "what was unread before it slept is not new");
+    assert!(visited(sensor), "a request that came before the sensor looked still waits for its answer");
+    assert!(!visited(sensor), "each request counts once");
     for _ in 0..10 {
         page.write_all(&[b'x'; 20]).unwrap();
         assert!(!visited(sensor), "a live-reload ping");

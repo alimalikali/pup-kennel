@@ -55,6 +55,16 @@ pub fn project<'p>(project: &'p Project, run: &Run<'p>) -> Properties<'p> {
     ]
 }
 
+/// A unit for programs that run already. They leave the unit they are in.
+pub fn guests(pids: &[u32]) -> Properties<'static> {
+    vec![
+        ("Description", "Opened by a project of Pup Kennel".into()),
+        ("Slice", "app.slice".into()),
+        ("PIDs", pids.to_vec().into()),
+        ("CollectMode", "inactive-or-failed".into()),
+    ]
+}
+
 /// The unit that wakes sleeping projects. `kennel` is the program.
 pub fn watcher(kennel: &str) -> Properties<'_> {
     // The watcher must find the same files as this program. The user's session may not know where they

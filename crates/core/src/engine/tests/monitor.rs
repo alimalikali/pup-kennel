@@ -237,6 +237,22 @@ mod visitors {
     }
 }
 
+mod logs {
+    use super::*;
+
+    #[test]
+    fn are_kept_short_once_a_minute_and_not_in_the_first_look() {
+        let (laptop, _, mut monitor) = Laptop::with_ledgerly();
+        laptop.linux.state().failing.insert("trim ledgerly".into(), 1);
+        let mut asked_after = |milliseconds: u64| {
+            laptop.pass(milliseconds);
+            monitor.look().unwrap();
+            laptop.asked("trim ledgerly")
+        };
+        assert_eq!([0, 59_000, 1_000, 1_000, 58_000, 1_000].map(&mut asked_after), [0, 0, 1, 1, 1, 2]);
+    }
+}
+
 mod problems {
     use super::*;
 

@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     Draft, Overview, Project, ProjectId, ProjectState, Snapshot, Stray, Unit,
+    rules::{guests, is_in_containers},
     store::{ProjectStore, StoreError},
     traits::{Clock, Probe, Stop, Supervisor, SupervisorError, Terminator},
 };
@@ -128,7 +129,7 @@ impl Kennel {
         }
         match self.stop(id, Stop::Gently) {
             Ok(()) => project.port.map_or(Ok(()), |port| self.wait_until_free(port))?,
-            Err(StopError::NotRunning(_)) => {}
+            Err(StopError::NotRunning(_) | StopError::CantSleep { .. }) => {}
             Err(StopError::Terminate(problem)) => return Err(CloseError::from(problem).into()),
             Err(StopError::Supervisor(problem)) => return Err(problem.into()),
             Err(StopError::Probe(problem)) => return Err(problem.into()),
@@ -140,12 +141,22 @@ impl Kennel {
     /// Put a running project to sleep.
     pub fn sleep(&self, id: &ProjectId) -> Result<(), StopError> {
         let project = self.project(id)?;
-        if self.unit(id)?.is_none() {
-            return Err(StopError::NotRunning(project.name));
+        let cant_sleep = |why| Err(StopError::CantSleep { name: project.name.clone(), why });
+        let Some(unit) = self.unit(id)? else {
+            return if self.runs_elsewhere(id)? {
+                cant_sleep("Kennel did not start it. Restart it first")
+            } else {
+                Err(StopError::NotRunning(project.name))
+            };
+        };
+        let (in_containers, guests) = self.probe(|probe| {
+            (is_in_containers(&project, &unit, &probe.snapshot().listeners), guests(probe, &unit))
+        })?;
+        if in_containers {
+            return cant_sleep("its containers run outside the project");
         }
-        if !project.can_sleep() {
-            let message = "containers run outside the project, so it can't sleep".to_owned();
-            return Err(SupervisorError::Refused { action: "sleep", project: project.id, message }.into());
+        if !guests.is_empty() {
+            self.supervisor.spare(id, &guests)?;
         }
         self.supervisor.sleep(id).map_err(|problem| self.or_not_running(id, problem))
     }
@@ -153,7 +164,7 @@ impl Kennel {
     /// Wake a sleeping project. Does nothing when it is awake.
     pub fn wake(&self, id: &ProjectId) -> Result<(), StopError> {
         if self.unit(id)?.is_none() {
-            return Err(self.not_running(id));
+            return if self.runs_elsewhere(id)? { Ok(()) } else { Err(self.not_running(id)) };
         }
         self.supervisor.wake(id).map_err(|problem| self.or_not_running(id, problem))
     }
@@ -224,8 +235,20 @@ impl Kennel {
         Ok(self.supervisor.units()?.into_iter().find(|unit| unit.project == *id))
     }
 
+    /// Whether a project runs without Kennel, for example in a terminal.
+    fn runs_elsewhere(&self, id: &ProjectId) -> Result<bool, LookError> {
+        self.look(|_, overview| overview.strays.iter().any(|stray| stray.saved_as.as_ref() == Some(id)))
+    }
+
     /// Stop a project that Kennel runs. It may end by itself in the same moment, which is just as good.
     fn stop_unit(&self, id: &ProjectId, how: Stop) -> Result<(), SupervisorError> {
+        if let Some(unit) = self.unit(id)?
+            && let Ok(guests) = self.probe(|probe| guests(probe, &unit))
+            && !guests.is_empty()
+        {
+            // When this fails, the browser ends with the project, because the project has to end.
+            let _ = self.supervisor.spare(id, &guests);
+        }
         match self.supervisor.stop(id, how) {
             Err(SupervisorError::NotRunning(_)) => Ok(()),
             stopped => stopped,

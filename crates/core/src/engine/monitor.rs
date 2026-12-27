@@ -13,6 +13,8 @@ use crate::{
 
 /// Time between two counts of visitors. They only tell whether a dev server was left running.
 const VISITORS_AFTER: Duration = Duration::from_secs(5);
+/// Time between two looks at how long the logs are.
+const LOGS_AFTER: Duration = Duration::from_secs(60);
 
 /// Looks at the laptop again and again and keeps what the next look needs, such as earlier processor
 /// times.
@@ -30,6 +32,8 @@ pub struct Monitor {
     /// The ports of dev servers outside Kennel at the last look.
     stray_ports: Vec<Port>,
     visitors_at: Option<Duration>,
+    /// When the logs were last kept short, or when the first look was.
+    logs_at: Option<Duration>,
     sentence: Steady,
 }
 
@@ -67,6 +71,7 @@ impl Monitor {
             is_curious: false,
             stray_ports: Vec::new(),
             visitors_at: None,
+            logs_at: None,
             sentence: Steady::default(),
         }
     }
@@ -82,7 +87,7 @@ impl Monitor {
     /// projects failed. Rates such as processor use are 0 in it. Later looks ask systemd only after a
     /// project's processes vanished, and count visitors only while there are dev servers outside
     /// Kennel, at most every five seconds. No look calls a dev server left running before its
-    /// visitors were counted.
+    /// visitors were counted. Once a minute, a look also cuts the logs that grew too long.
     pub fn look(&mut self) -> Result<Overview, LookError> {
         let now = self.clock.now();
         self.eyes.refresh(now)?;
@@ -90,6 +95,7 @@ impl Monitor {
         self.saved.refresh()?;
         self.past.processor.look(units.iter(), now);
         self.learn_how_projects_ended(&units);
+        self.keep_logs_short(&units, now);
         if self.stray_ports.is_empty() {
             self.past.visitors.clear();
         } else if self.visitors_at.is_none_or(|then| now.saturating_sub(then) >= VISITORS_AFTER) {
@@ -136,6 +142,18 @@ impl Monitor {
             // asked for once more.
             self.is_curious = ended.iter().any(|id| failures.iter().all(|exit| exit.project != *id));
             self.past.failures = failures;
+        }
+    }
+
+    /// The watcher does this too, but it runs only while projects sleep or may fall asleep.
+    fn keep_logs_short(&mut self, units: &[Unit], now: Duration) {
+        if now.saturating_sub(*self.logs_at.get_or_insert(now)) < LOGS_AFTER {
+            return;
+        }
+        self.logs_at = Some(now);
+        for unit in units {
+            // A log that is too long is no reason to see nothing. The next minute tries again.
+            let _ = self.supervisor.trim_log(&unit.project);
         }
     }
 

@@ -43,6 +43,12 @@ fn unit<T>(linux: &FakeLinux, id: &str, with: impl FnOnce(&mut Unit) -> T) -> T 
     with(linux.state().units.iter_mut().find(|unit| unit.project.as_str() == id).unwrap())
 }
 
+/// A browser that a running project opened.
+fn open_firefox(linux: &FakeLinux, project: &str, pid: u32) {
+    linux.process(pid, 900, "firefox").args(&["/usr/lib/firefox/firefox", "http://localhost:3000"]);
+    unit(linux, project, |unit| unit.pids.push(pid));
+}
+
 /// A pretend laptop with a real home folder.
 struct Laptop {
     linux: FakeLinux,

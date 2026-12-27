@@ -540,6 +540,14 @@ impl Supervisor for FakeLinux {
         self.state().ask_systemd("trim", project)
     }
 
+    fn spare(&self, project: &ProjectId, programs: &[ProcessKey]) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        let pids: Vec<u32> = programs.iter().map(|key| key.pid).collect();
+        state.ask_systemd_to("spare", project, &format!(" {pids:?}"))?;
+        Self::running(&mut state, project)?.pids.retain(|pid| !pids.contains(pid));
+        Ok(())
+    }
+
     fn forget(&self, project: &ProjectId) -> Result<(), SupervisorError> {
         let mut state = self.state();
         state.ask_systemd("forget", project)?;

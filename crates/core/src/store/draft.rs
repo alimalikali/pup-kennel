@@ -61,36 +61,36 @@ pub(super) fn tidy_folder(dir: &Path) -> PathBuf {
 }
 
 /// The option that lets a container command leave at once, such as `-d` in `docker compose up -d`.
+///
+/// Only the last part of the command counts: in `docker compose up -d && npm run dev` the server stays.
 fn detach_option(command: &str) -> Option<&str> {
-    command.split(['&', '|', ';']).find_map(|part| {
-        let mut words = part.split_whitespace();
-        words.find(|word| matches!(*word, "docker" | "podman" | "docker-compose" | "podman-compose"))?;
-        let verb = words.find(|word| matches!(*word, "up" | "run"))?;
-        let mut words = words.peekable();
-        while let Some(word) = words.next() {
-            let bundle =
-                word.strip_prefix('-').map(|letters| letters.trim_start_matches(['i', 't', 'P', 'q']));
-            if bundle.is_some_and(|letters| letters.starts_with('d')) {
-                return Some("-d");
+    let last = command.split(['&', '|', ';']).rfind(|part| !part.trim().is_empty())?;
+    let mut words = last.split_whitespace();
+    words.find(|word| matches!(*word, "docker" | "podman" | "docker-compose" | "podman-compose"))?;
+    let verb = words.find(|word| matches!(*word, "up" | "run"))?;
+    let mut words = words.peekable();
+    while let Some(word) = words.next() {
+        let bundle = word.strip_prefix('-').map(|letters| letters.trim_start_matches(['i', 't', 'P', 'q']));
+        if bundle.is_some_and(|letters| letters.starts_with('d')) {
+            return Some("-d");
+        }
+        if word == "--detach" || word == "--detach=true" {
+            return Some(word);
+        }
+        if verb == "run" {
+            if !word.starts_with('-') {
+                return None; // The image. What follows are options for the program inside.
             }
-            if word == "--detach" || word == "--detach=true" {
-                return Some(word);
-            }
-            if verb == "run" {
-                if !word.starts_with('-') {
-                    return None; // The image. What follows are options for the program inside.
-                }
-                let stands_alone = word.contains('=')
-                    || bundle == Some("")
-                    || matches!(
-                        word,
-                        "--rm" | "--init" | "--privileged" | "--read-only" | "--interactive" | "--tty"
-                    );
-                if !stands_alone {
-                    words.next_if(|value| !value.starts_with('-'));
-                }
+            let stands_alone = word.contains('=')
+                || bundle == Some("")
+                || matches!(
+                    word,
+                    "--rm" | "--init" | "--privileged" | "--read-only" | "--interactive" | "--tty"
+                );
+            if !stands_alone {
+                words.next_if(|value| !value.starts_with('-'));
             }
         }
-        None
-    })
+    }
+    None
 }

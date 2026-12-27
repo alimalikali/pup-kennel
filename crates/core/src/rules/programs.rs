@@ -22,6 +22,8 @@ pub enum Role {
     Browser,
     /// The desktop itself.
     Desktop,
+    /// It keeps servers running that somebody gave it, such as `pm2`.
+    Keeper,
     /// It can stand between what somebody typed and the server.
     Helper,
     /// A helper that starts several servers on purpose.
@@ -38,6 +40,7 @@ impl Role {
             Known::Editor => Some(Self::Editor),
             Known::Agent(agent) => Some(Self::Agent(agent)),
             Known::Desktop => Some(Self::Desktop),
+            Known::Keeper => Some(Self::Keeper),
             Known::Browser | Known::Helper | Known::Starter | Known::Shell | Known::Runtime => None,
         }
     }
@@ -46,7 +49,13 @@ impl Role {
     pub fn stands_alone(self) -> bool {
         matches!(
             self,
-            Self::Terminal | Self::Prompt | Self::Editor | Self::Agent(_) | Self::Browser | Self::Desktop
+            Self::Terminal
+                | Self::Prompt
+                | Self::Editor
+                | Self::Agent(_)
+                | Self::Browser
+                | Self::Desktop
+                | Self::Keeper
         )
     }
 }

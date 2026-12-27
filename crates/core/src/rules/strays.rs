@@ -5,7 +5,7 @@ use super::{
     commands::{shorten, typed},
     facts::LEFT_RUNNING_AFTER,
     look::Look,
-    names::{Known, known},
+    names::{Known, is_for_apps, known, lower},
     ports::main_first,
     programs::{Role, program},
     sums::Sums,
@@ -144,14 +144,15 @@ fn describe(look: &Look<'_>, found: &Found, listeners: &[&Listener]) -> Stray {
     let family = look.tree.family(found.top, |place| {
         look.is_mine(place) && look.unit(place).is_none() && !look.role(place).stands_alone()
     });
-    let mut ports: Vec<Port> = listeners
-        .iter()
-        .filter(|listener| look.holders(listener).any(|holder| family.contains(&holder)))
-        .map(|listener| listener.port)
-        .collect();
+    let own = || {
+        let is_held = |listener| look.holders(listener).any(|holder| family.contains(&holder));
+        listeners.iter().filter(move |listener| is_held(listener))
+    };
+    let mut ports: Vec<Port> = own().map(|listener| listener.port).collect();
     let command = typed(look, found.top, &found.dir);
     main_first(&mut ports, None, &command);
     let (origin, is_watched) = origin(look, found);
+    let is_service = own().any(|listener| listener.cgroup.as_deref().is_some_and(is_set_up));
     let since = look.at(found.top).started_at;
     let age = look.facts.probe.snapshot().taken_at.duration_since(since).unwrap_or_default();
     let has_visitors = ports.iter().any(|port| look.facts.visitors.get(port).is_some_and(|&count| count > 0));
@@ -164,12 +165,19 @@ fn describe(look: &Look<'_>, found: &Found, listeners: &[&Listener]) -> Stray {
         ports,
         origin,
         since,
-        left_running: !is_watched && !has_visitors && age >= LEFT_RUNNING_AFTER,
+        left_running: !is_watched && !is_service && !has_visitors && age >= LEFT_RUNNING_AFTER,
         cpu: sums.cpu,
         memory: sums.memory(),
         processes: family.iter().map(|&place| look.at(place).key).collect(),
         saved_as: None,
     }
+}
+
+/// Whether a cgroup belongs to a service that somebody set up, so that its programs run on purpose.
+fn is_set_up(cgroup: &str) -> bool {
+    let mut units = cgroup.split('/').filter_map(|part| part.strip_suffix(".service"));
+    // Everything of a user is below the service that is this user's own systemd.
+    units.any(|unit| !unit.starts_with("user@") && !is_for_apps(&lower(unit)))
 }
 
 /// Names come from files that anybody can write, so they may be empty, endless or full of tricks.
@@ -182,26 +190,26 @@ fn name_for_people(name: &str, dir: &Path) -> String {
 /// Who started it, and whether whoever that was is still there.
 fn origin(look: &Look<'_>, found: &Found) -> (Origin, bool) {
     let mut agent = None;
-    let mut editor = None;
+    let mut app = None;
     let (mut has_terminal, mut has_prompt) = (false, false);
     for place in look.tree.ancestors(found.top).filter(|&place| look.is_mine(place)) {
         match look.role(place) {
             Role::Agent(found) => agent = agent.or(Some(found)),
-            Role::Editor => editor = editor.or(Some(place)),
+            Role::Editor | Role::Keeper => app = app.or(Some(place)),
             Role::Terminal => has_terminal = true,
             // Its terminal may be one that Kennel doesn't know, or the other end of an SSH connection.
             Role::Prompt => has_prompt |= look.at(place).has_terminal,
             _ => {}
         }
     }
-    let is_watched = agent.is_some() || editor.is_some() || has_terminal || has_prompt;
+    let is_watched = agent.is_some() || app.is_some() || has_terminal || has_prompt;
     let mark = |place| look.details(place).and_then(|details| details.agent);
     let origin = if let Some(agent) = mark(found.holder).or_else(|| mark(found.top)).or(agent) {
         Origin::Agent(agent)
     } else if has_terminal {
         Origin::Terminal
-    } else if let Some(editor) = editor {
-        Origin::App(app_name(look, editor))
+    } else if let Some(app) = app {
+        Origin::App(app_name(look, app))
     } else if has_prompt {
         Origin::Terminal
     } else {
@@ -233,22 +241,27 @@ fn match_projects(look: &Look<'_>, list: &mut [Stray]) {
     for project in look.facts.projects.iter().filter(is_off) {
         for (index, stray) in list.iter().enumerate() {
             let cwd = look.tree.place_of(stray.key).and_then(|top| look.details(top)?.cwd.clone());
-            let runs_inside = cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&project.dir));
-            if project.dir != stray.dir && !runs_inside {
-                continue;
-            }
+            let is_here =
+                project.dir == stray.dir || cwd.as_ref().is_some_and(|cwd| cwd.starts_with(&project.dir));
             let has_port = project.port.is_some_and(|port| stray.ports.contains(&port));
             // The same words mean something else in another folder, such as `npm start` in each package.
             // From a folder below the project folder, the command starts with `cd`.
             let plain = stray.command.split_once(" && ").map_or("", |(_, plain)| plain);
             let has_command = (project.dir == stray.dir && project.command == stray.command)
                 || (cwd.as_ref() == Some(&project.dir) && project.command == plain);
-            if has_port || has_command {
-                matches.push((!has_port, std::cmp::Reverse(project.dir.as_os_str().len()), index, project));
-            }
+            let rank = if is_here && has_port {
+                0
+            } else if has_command {
+                1
+            } else if has_port && serves_only(look, stray, &project.dir) {
+                2
+            } else {
+                continue;
+            };
+            matches.push((rank, std::cmp::Reverse(project.dir.as_os_str().len()), index, project));
         }
     }
-    matches.sort_by_key(|&(by_command, depth, index, _)| (by_command, depth, index));
+    matches.sort_by_key(|&(rank, depth, index, _)| (rank, depth, index));
     for (.., index, project) in matches {
         let is_taken = list.iter().any(|stray| stray.saved_as.as_ref() == Some(&project.id));
         let Some(stray) = list.get_mut(index).filter(|stray| stray.saved_as.is_none() && !is_taken) else {
@@ -257,4 +270,15 @@ fn match_projects(look: &Look<'_>, list: &mut [Stray]) {
         stray.saved_as = Some(project.id.clone());
         main_first(&mut stray.ports, project.port, &stray.command);
     }
+}
+
+/// Whether every port of a dev server is held by a program that works in this folder. A repository can start
+/// one of its projects from its own folder, as in `pnpm --filter web dev`.
+fn serves_only(look: &Look<'_>, stray: &Stray, dir: &Path) -> bool {
+    let is_part = |&place: &usize| stray.processes.contains(&look.at(place).key);
+    let mut holders = look.listeners().iter().filter_map(|listener| look.holders(listener).find(is_part));
+    holders.all(|holder| {
+        look.details(holder)
+            .is_some_and(|details| details.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(dir)))
+    })
 }

@@ -43,6 +43,27 @@ fn a_project_is_awake_once_it_listens() {
 }
 
 #[test]
+fn a_debugger_alone_does_not_make_a_project_awake() {
+    let api = project("API", "nest start --debug --watch", 3000);
+    let linux = running(&api, 60);
+    linux.listen(5000, 9229);
+    let view_now = view(&linux, &api);
+    assert_eq!((view_now.state, numbers(&view_now.ports)), (ProjectState::Starting, vec![9229]));
+
+    let worker = project("Worker", "node --inspect worker.js", None);
+    for (seconds, state) in [(2, ProjectState::Starting), (3, ProjectState::Awake)] {
+        let linux = running(&worker, seconds);
+        linux.listen(5000, 9229);
+        assert_eq!(view(&linux, &worker).state, state);
+    }
+
+    let debugger = project("Debugger", "node --inspect server.js", 9229);
+    let linux = running(&debugger, 1);
+    linux.listen(5000, 9229);
+    assert_eq!(view(&linux, &debugger).state, ProjectState::Awake, "it is the saved port");
+}
+
+#[test]
 fn a_project_without_a_port_is_awake_after_three_seconds() {
     let worker = project("Worker", "npm run jobs", None);
     assert_eq!(view(&running(&worker, 2), &worker).state, ProjectState::Starting);
@@ -63,11 +84,47 @@ fn a_sleeping_project_keeps_its_ports() {
 fn containers_are_awake_when_their_port_is_open_whoever_holds_it() {
     let database = project("Database", "docker compose up", 5432);
     let linux = running(&database, 60);
-    linux.listen(5000, 9999);
     assert_eq!(view(&linux, &database).state, ProjectState::Starting);
-    linux.listen_as_service(5432, 0, "/system.slice/docker.service");
+    linux.listen_as_service(
+        5432,
+        0,
+        "/user.slice/user-1000.slice/user@1000.service/app.slice/docker.service",
+    );
     let view = view(&linux, &database);
-    assert_eq!((view.state, numbers(&view.ports)), (ProjectState::Awake, vec![5432, 9999]));
+    assert_eq!((view.state, numbers(&view.ports)), (ProjectState::Awake, vec![5432]));
+}
+
+#[test]
+fn a_script_that_starts_containers_is_awake_when_docker_opens_its_port() {
+    let shop = project("Shop", "npm run dev", 8080);
+    for (holder, state, ports) in [
+        ("/system.slice/docker.service", ProjectState::Awake, vec![8080]),
+        ("/system.slice/postgresql.service", ProjectState::Starting, vec![]),
+    ] {
+        let linux = running(&shop, 60);
+        linux.listen_as_service(8080, 0, holder);
+        let view = view(&linux, &shop);
+        assert_eq!((view.state, numbers(&view.ports)), (state, ports), "{holder}");
+    }
+    let linux = running(&shop, 60);
+    linux.listen_as_service(8080, 0, "/system.slice/docker.service").listen(5000, 8081);
+    assert_eq!(numbers(&view(&linux, &shop).ports), [8081], "its own server took the next port");
+}
+
+#[test]
+fn a_server_beside_containers_counts_like_any_other() {
+    let shop = project("Shop", "docker compose up -d && npm run dev", 3000);
+    let linux = running(&shop, 60);
+    linux.listen(5000, 3001);
+    let view_now = view(&linux, &shop);
+    assert_eq!((view_now.state, numbers(&view_now.ports)), (ProjectState::Awake, vec![3001]));
+
+    linux.listen_as_service(3000, 0, "/system.slice/grafana-server.service");
+    assert_eq!(numbers(&view(&linux, &shop).ports), [3001], "somebody else has the saved port");
+
+    let linux = running(&shop, 60);
+    linux.listen(5000, 4000).listen_as_service(3000, 0, "/system.slice/docker.service");
+    assert_eq!(numbers(&view(&linux, &shop).ports), [3000, 4000], "one of its containers has it");
 }
 
 #[test]

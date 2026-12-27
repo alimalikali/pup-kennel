@@ -9,7 +9,7 @@ use std::{
 
 use tempfile::TempDir;
 
-use super::{drowsy, save, unit};
+use super::{drowsy, open_firefox, save, unit};
 use crate::{
     Project,
     engine::{WatchError, Watcher, WatcherTiming},
@@ -117,6 +117,17 @@ fn wakes_a_project_as_soon_as_somebody_visits_it() {
 }
 
 #[test]
+fn wakes_a_project_soon_that_just_fell_asleep() {
+    let night = Night::with(&[ledgerly(), portfolio()]);
+    night.at(5_010, |linux| {
+        unit(linux, "ledgerly", |unit| unit.frozen = true);
+        knock(linux, "ledgerly");
+    });
+    night.expect(5_310, "ledgerly", false).stop_at(9_000);
+    night.watch().unwrap();
+}
+
+#[test]
 fn does_not_forget_a_visitor_when_the_project_does_not_wake_up_at_once() {
     let night = Night::with_a_sleeper();
     fail(&night.linux, "wake ledgerly", 2);
@@ -207,6 +218,31 @@ fn keeps_a_project_awake_while_it_works() {
 }
 
 #[test]
+fn counts_anew_when_a_project_was_started_again() {
+    let night = Night::with(&[drowsy(ledgerly(), 10)]);
+    // So fast that no look finds it stopped.
+    night.at(8 * MINUTE + 500, |linux| {
+        let number = unit(linux, "ledgerly", |unit| {
+            unit.cgroup_id += 1000;
+            unit.cgroup_id
+        });
+        linux.state().snapshot.listeners.iter_mut().for_each(|listener| listener.cgroup_id = number);
+    });
+    night.expect(18 * MINUTE - 6_000, "ledgerly", false).expect(18 * MINUTE + 6_000, "ledgerly", true);
+    night.stop_at(19 * MINUTE).watch().unwrap();
+}
+
+#[test]
+fn puts_a_project_to_sleep_that_only_works_for_a_moment_now_and_then() {
+    // What turbo does while nobody uses it. Vite is similar, with a third of that every half minute.
+    let night = Night::with(&[drowsy(ledgerly(), 10)]);
+    for burst in 1..40 {
+        night.at(burst * 15_000 + 500, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 85_000));
+    }
+    night.expect(10 * MINUTE + 6_000, "ledgerly", true).stop_at(11 * MINUTE).watch().unwrap();
+}
+
+#[test]
 fn keeps_a_project_awake_while_nobody_could_wake_it_or_visitors_can_not_be_counted() {
     let night = Night::with(&[]);
     night.linux.state().silent = true;
@@ -217,6 +253,18 @@ fn keeps_a_project_awake_while_nobody_could_wake_it_or_visitors_can_not_be_count
     fail(&night.linux, "visitors", 24);
     night.expect(2 * MINUTE, "portfolio", false).expect(3 * MINUTE + 6_000, "portfolio", true);
     night.expect(9 * MINUTE, "ledgerly", false).stop_at(10 * MINUTE).watch().unwrap();
+}
+
+#[test]
+fn leaves_the_browser_awake_that_a_project_opened() {
+    let night = Night::with(&[drowsy(ledgerly(), 1)]);
+    open_firefox(&night.linux, "ledgerly", 700);
+    fail(&night.linux, "spare ledgerly [700]", 1);
+    night.expect(2 * MINUTE - 6_000, "ledgerly", false).stop_at(3 * MINUTE);
+    night.watch().unwrap();
+    let calls = night.linux.calls();
+    let first = calls.iter().filter(|call| !call.starts_with("trim")).take(3).collect::<Vec<_>>();
+    assert_eq!(first, ["spare ledgerly [700]", "spare ledgerly [700]", "sleep ledgerly"]);
 }
 
 #[test]
@@ -279,9 +327,9 @@ fn stays_for_a_project_that_falls_asleep_at_the_last_moment() {
 fn stays_while_somebody_is_about_to_need_it() {
     let night = Night::with(&[portfolio()]);
     let clock = night.clock.clone();
-    let check = Box::new(move || clock.now() >= Duration::from_millis(14_500));
+    let check = Box::new(move || clock.now() >= Duration::from_millis(14_600));
     night.watcher().with_exit_check(check).run(&night.stop).unwrap();
-    assert_eq!(night.clock.now(), Duration::from_secs(15));
+    assert_eq!(night.clock.now(), Duration::from_millis(14_750), "it asks again a quarter of a second later");
 }
 
 #[test]

@@ -42,8 +42,10 @@ No crate contains `unsafe` code of its own. System calls go through `rustix`.
 folder is `/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/app-pupkennel.slice/kennel-<id>.service`.
 
 **Command.** The user's own shell runs it, as `$SHELL -c '<command>'`, so it means the same as in a terminal.
-Aliases do not work, because the shell is not interactive. systemd must not expand `$` or `%` in it
-(`ExecStartEx` with `no-env-expand`).
+Aliases do not work, because the shell is not interactive. systemd must hand the command over as it is. It would
+replace `$NAME`, so Kennel doubles every `$`, which systemd turns back into one. `%` needs nothing: systemd
+leaves it alone in a unit that comes over D-Bus. (`ExecStartEx` with `no-env-expand` would be the direct way for
+`$`, but systemd 249 can't read that back from its own files after `daemon-reload` and then loses the project.)
 
 **Environment.** Node version managers live in the interactive startup files of the shell, and a program
 started from the menu never sees those. So Kennel asks the login shell once, in the project's folder, for its
@@ -56,8 +58,9 @@ of AI tools and of Kennel itself never reach a project.
 because they take the end of input as a goodbye.
 
 **Output.** Appended to `~/.local/state/pup-kennel/logs/<id>.log`. Each start writes a line
-`== Started 2026-12-27 05:48:12: npm run dev`. The file is cut to its last 1 MB when it is over 10 MB, at a start
-and by the watcher. Folders are 0700 and files 0600, because logs may hold secrets.
+`== Started 2026-12-27 05:48:12: npm run dev`. The file is cut to its last 1 MB when it is over 10 MB: at a
+start, and once a minute by the watcher and by the window. Folders are 0700 and files 0600, because logs may hold
+secrets.
 
 **Port.** The saved port is what the project normally uses. Kennel does not pass it on. Before a start, Kennel
 checks who holds that port, because many dev servers quietly take the next free one.
@@ -66,13 +69,21 @@ checks who holds that port, because many dev servers quietly take the next free 
 Stopping the whole cgroup matters: killing only the process on the port left 4 of 5 processes of an
 `npm run dev` behind. "Force stop" sends SIGKILL at once.
 
+Containers run outside the unit and go on when the program that started them is forced to end. So a `docker` or
+`docker compose` in the unit gets SIGTERM before all others and has up to 35 seconds to stop its containers, also
+at a forced stop. Docker needs 10 seconds for each container that does not answer.
+
+A browser or an editor that the project opened must go on, as it would after a stop in a terminal. Many tools open
+the page themselves, and when no browser runs yet, a whole Firefox starts inside the unit. Before a project sleeps
+or ends, Kennel moves such programs into a unit of their own. Browsers for tests stay and end with the project.
+
 **States.**
 
 | State | When |
 | --- | --- |
 | Off | no unit, and nothing runs in its folder |
 | Starting | the unit runs, but nothing listens yet |
-| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. For containers: its saved port is open, whoever holds it |
+| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. The port of a debugger (9229 to 9240) does not count. When its command starts containers, the saved port counts too, whoever holds it, or only when Docker holds it if the project opens a port itself. A script can start containers without a word of it in the command, so Docker's hold on the saved port counts too, unless the project opens a port itself |
 | Asleep | the unit's cgroup is frozen |
 | Elsewhere | no unit, but a dev server runs in its folder with its port or its command |
 | Failed | the last run ended with an error |
@@ -84,21 +95,26 @@ Sleep freezes the unit's cgroup (`FreezeUnit`). The processes get no processor t
 memory and open files. After a minute asleep, `memory.reclaim` moves the memory to swap, if there is enough
 free swap.
 
-A frozen server cannot answer, but the kernel still accepts connections for it. `kennel watch` looks every
-50 ms and thaws the project when
+A frozen server cannot answer, but the kernel still accepts connections for it. `kennel watch` notices within a
+quarter of a second that a project fell asleep. From then on it looks every 50 ms and thaws the project when
 
 - a connection waits in the listener's queue, or
-- a connection that was already open when the project fell asleep receives at least 100 bytes at once. Browsers
-  reuse open connections, and those never show up in the queue. The limit keeps out the live-reload pings of an
-  open tab, which are 6 to 50 bytes.
+- a connection that was already open when the project fell asleep receives at least 100 bytes at once, or holds
+  that many unread bytes when the watcher looks for the first time. Browsers reuse open connections, and those
+  never show up in the queue. The limit keeps out the live-reload pings of an open tab, which are 6 to 50 bytes.
 
 A project must never sleep without a running watcher, because it would hang for everybody. So `sleep` starts the
 watcher first, checks again after freezing, and wakes the project if there is none. Whatever ends the watcher
-also wakes every sleeping project.
+also wakes every sleeping project: systemd runs `kennel wake --all` after it, even when Linux killed it.
 
 Automatic sleep is off until it is turned on per project. The project then sleeps after the chosen minutes with
-no visitor connected and less than 2% processor use. Projects that start containers can't sleep, because the
-containers run outside the unit.
+no visitor connected and less than 2% processor use. That is measured by the minute, because Vite, `turbo` and
+others work for a moment now and then while nobody uses them. Automatic sleep is only for a project that listens
+on a port: nobody could visit another one, so nothing would wake it. While visitors can't be counted, every
+project stays awake.
+
+Projects that start containers can't sleep, also when a script starts them, because the containers run outside the
+unit. Neither can a project that Kennel did not start, until it is restarted with Kennel.
 
 ## Ports
 
@@ -116,7 +132,9 @@ folder. So the owner of a project's port is known without reading `/proc/<pid>/f
 
 The whole command is the holder, then its parents for as long as they are helpers of the same project (package
 runners, `sh -c`, runtimes, `make` and the like) with a single child, and then every descendant of the topmost
-one. It never includes an interactive shell, a terminal, an editor, an AI tool or anything of the desktop.
+one. What starts several servers on purpose, such as `turbo` or `concurrently`, may have more children, as long as
+all of them work in the project. The whole command never includes an interactive shell, a terminal, an editor, an
+AI tool, a browser that somebody looks at, `pm2` or anything of the desktop.
 
 Each process gets SIGTERM and 2 seconds, then SIGKILL, through a pidfd that was checked against the start time.
 Then Kennel waits up to 1 second for the port and reports who took it if it is taken again.
@@ -128,7 +146,8 @@ whose folder belongs to a project under the home folder. The name comes from `pa
 folder. The command is what somebody typed, so `npm run dev` and not `node …/next-server`.
 
 It was **left running** when nobody who started it is there any more (no open terminal, editor, `tmux` or AI
-tool among its ancestors), nobody is connected to it, and it runs for at least 2 minutes. Who started it comes
+tool among its ancestors), nobody is connected to it, and it runs for at least 2 minutes. What `pm2` or a
+service of systemd runs was set up on purpose, so it is never called that. Who started a dev server comes
 from the mark that AI tools leave in the environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`,
 `GEMINI_CLI`, `AI_AGENT`). Kennel looks only for the names of these marks. It never keeps, shows or logs
 anything else from another program's environment.
@@ -137,8 +156,8 @@ Every dev server outside Kennel can be saved as a project with everything filled
 
 ## The laptop
 
-Processes are grouped by project, by dev server and by app. An app is the topmost process below the desktop or
-a shell, with all its descendants. Everything of the system and the desktop is one group, "Linux and the rest".
+Processes are grouped by project, by dev server and by app. An app is the topmost process below the desktop, a
+shell or an AI tool, with all its descendants. Everything of the system and the desktop is one group, "Linux and the rest".
 Memory of a group is the private memory of its processes plus the largest shared part, so shared pages count
 once.
 
@@ -158,7 +177,8 @@ One sentence says what matters. The first rule that fits wins:
 | Calm | memory 60% used or more | All calm. Memory is the one to watch: Chrome holds 4.1 of your 16 GB. |
 | Calm | otherwise | All calm. Chrome uses the most memory, 4.1 of your 16 GB. |
 
-A new topic must hold for three looks in a row before the sentence changes, so it does not flicker.
+A new topic must come first in three looks in a row before the sentence changes, or in two when it is more
+serious, so it does not flicker. When the old topic is over, the sentence changes at once.
 
 ## Saved projects
 

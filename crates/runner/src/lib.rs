@@ -5,6 +5,7 @@ mod attendance;
 mod bus;
 mod cgroup;
 mod checks;
+mod containers;
 mod environment;
 mod follow;
 mod kept;

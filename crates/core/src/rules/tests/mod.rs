@@ -1,6 +1,7 @@
 mod commands;
 mod families;
 mod groups;
+mod guests;
 mod headline;
 mod invariants;
 mod laptops;

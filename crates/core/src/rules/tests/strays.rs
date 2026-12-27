@@ -61,6 +61,59 @@ fn a_young_server_was_not_left_running_yet() {
     }
 }
 
+/// A server without a terminal, editor or AI tool above it, in this cgroup.
+fn orphan_in(cgroup: &str) -> Stray {
+    let linux = FakeLinux::new();
+    linux.process(3000, 900, "node").args(&["node", "server.js"]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(3000, 3000);
+    linux.state().snapshot.listeners[0].cgroup = Some(cgroup.into());
+    only(&linux)
+}
+
+#[test]
+fn a_service_that_somebody_set_up_was_not_left_running() {
+    let own = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    for service in ["ledgerly.service", "run-u42.service", "web.slice/ledgerly@2.service/worker"] {
+        assert!(!orphan_in(&format!("{own}/{service}")).left_running, "{service}");
+    }
+    assert!(!orphan_in("/system.slice/ledgerly.service").left_running, "with `User=ali`");
+
+    // What people start by hand ends up in these.
+    for group in [
+        "app-org.gnome.Terminal.slice/vte-spawn-0d5a.scope",
+        "app-org.gnome.Terminal.slice/gnome-terminal-server.service",
+        "app-org.kde.konsole@a2c41.service",
+        "app-guake@autostart.service",
+        "dbus-:1.2-org.gnome.Ptyxis@0.service",
+        "dbus.service",
+        "tmux.service",
+        "emacs.service",
+        "code-tunnel.service",
+    ] {
+        assert!(orphan_in(&format!("{own}/{group}")).left_running, "{group}");
+    }
+    assert!(orphan_in("/user.slice/user-1000.slice/session-c2.scope").left_running, "Cinnamon");
+    assert!(orphan_in("/user.slice/user-1000.slice/user@1000.service/init.scope").left_running);
+}
+
+#[test]
+fn pm2_keeps_servers_running_and_is_not_part_of_them() {
+    let linux = FakeLinux::new();
+    let daemon = "PM2 v7.1.4: God Daemon (/home/ali/.pm2)";
+    linux.process(2000, 900, "PM2 v7.1.4: God").args(&[daemon]).exe(NODE).cwd(LEDGERLY);
+    let app = "node /home/ali/Dev/ledgerly/server.js";
+    linux.process(3000, 2000, "node /home/ali/").args(&[app]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(3000, 3000);
+    let stray = only(&linux);
+    assert_eq!((pids(&stray), stray.command.as_str()), (vec![3000], app));
+    assert_eq!((stray.origin, stray.left_running), (Origin::App("PM2".into()), false));
+
+    // With several copies of a server, the daemon holds the port for them.
+    linux.listen(2000, 3000);
+    linux.state().snapshot.listeners.swap(0, 1);
+    assert_eq!(pids(&only(&linux)), [3000]);
+}
+
 #[test]
 fn an_ai_tool_that_runs_in_node_is_never_part_of_a_dev_server() {
     for args in [
@@ -203,6 +256,7 @@ fn the_main_port_is_the_one_people_visit() {
         (vec!["node", "server.js"], vec![9229, 40001, 5000, 3000], [3000, 5000, 9229, 40001]),
         (vec!["node", "server.js", "--port=5000"], vec![9229, 40001, 5000, 3000], [5000, 3000, 9229, 40001]),
         (vec!["node", "server.js"], vec![9230, 9229, 40001, 40000], [40000, 9229, 9230, 40001]),
+        (vec!["node", "--inspect=9229", "app.js"], vec![9229, 40001, 5000, 3000], [3000, 5000, 9229, 40001]),
     ] {
         let linux = FakeLinux::new();
         linux.process(3000, 900, "node").args(&args).exe(NODE).cwd(LEDGERLY);
@@ -278,6 +332,40 @@ fn two_projects_in_one_repository_are_told_apart() {
     assert_eq!(states, [(&ProjectState::Off, vec![]), (&elsewhere, vec![4000]), (&elsewhere, vec![3000])]);
     let commands: Vec<&str> = overview.strays.iter().map(|stray| stray.command.as_str()).collect();
     assert_eq!(commands, ["cd web && npm run dev", "cd api && npm run dev"], "from the project folder");
+}
+
+#[test]
+fn a_project_that_was_started_from_the_top_of_its_repository_is_found_by_its_port() {
+    let shop = "/home/ali/Dev/shop";
+    let packages = Packages(&[shop, "/home/ali/Dev/shop/api", "/home/ali/Dev/shop/web"]);
+    let started = |args: &[&str]| {
+        let linux = FakeLinux::new();
+        laptops::terminal(&linux);
+        linux.process(3000, 2001, "node").args(args).exe(NODE).cwd(shop);
+        linux.process(3001, 3000, "node").args(&["node", "vite.js"]).exe(NODE).cwd(&format!("{shop}/web"));
+        linux.listen(3001, 5173).listen(3001, 24678);
+        linux
+    };
+    let saved = |name: &str, folder: &str, command: &str, port: Option<u16>| {
+        let mut project = project(name, command, port);
+        project.dir = folder.into();
+        project
+    };
+    let projects = [
+        saved("Shop", shop, "pnpm dev", None),
+        saved("Web", "/home/ali/Dev/shop/web", "pnpm dev", Some(5173)),
+    ];
+    let runs = |linux: &FakeLinux| {
+        let overview = look_with(linux, &projects, &BTreeMap::new(), &packages);
+        overview.projects.into_iter().map(|view| view.state != ProjectState::Off).collect::<Vec<_>>()
+    };
+    let one = started(&["node", "/usr/bin/pnpm", "--filter", "web", "dev"]);
+    assert_eq!(runs(&one), [false, true]);
+    assert_eq!(runs(&started(&["node", "/usr/bin/pnpm", "dev"])), [true, false], "its own command");
+    // To stop the web server would stop the other one too.
+    one.process(3002, 3000, "node").args(&["node", "api.js"]).exe(NODE).cwd(&format!("{shop}/api"));
+    one.listen(3002, 4000);
+    assert_eq!(runs(&one), [false, false]);
 }
 
 /// Projects inside other projects, as in a repository with several packages.

@@ -22,7 +22,7 @@ pub struct KernelVisitSensor {
 struct Asleep {
     project: ProjectId,
     cgroup_id: u64,
-    /// The connections that were open when it fell asleep, with their unread bytes.
+    /// The connections that were open when it fell asleep, with the unread bytes seen so far.
     connections: Vec<(SocketId, u32)>,
 }
 
@@ -58,10 +58,11 @@ impl VisitSensor for KernelVisitSensor {
         self.netlink.list(LISTENING | CONNECTED, &[], &mut self.found).map_err(failed)?;
         let own = || self.found.iter().filter(|socket| socket.cgroup_id == cgroup_id);
         let ports: Vec<_> = own().filter(|socket| socket.listens).map(|socket| socket.id.port()).collect();
-        // Connections that the project opened itself, for example to a database, are no visitors.
+        // Connections that the project opened itself, for example to a database, are no visitors. What is
+        // unread already counts at the next look: a request may have come since the project fell asleep.
         let connections = own()
             .filter(|socket| !socket.listens && ports.contains(&socket.id.port()))
-            .map(|socket| (socket.id, socket.unread))
+            .map(|socket| (socket.id, 0))
             .collect();
         self.asleep.push(Asleep { project: project.clone(), cgroup_id, connections });
         Ok(())

@@ -84,6 +84,13 @@ pub trait Supervisor: Send + Sync {
         Ok(())
     }
 
+    /// Take programs out of a running project, so that they go on when it sleeps or ends. That is for what the
+    /// project opened for a person, such as a browser.
+    fn spare(&self, project: &ProjectId, programs: &[ProcessKey]) -> Result<(), SupervisorError> {
+        let _ = (project, programs);
+        Ok(())
+    }
+
     /// Remove what was kept for a project that is not saved any more, such as its log.
     fn forget(&self, project: &ProjectId) -> Result<(), SupervisorError>;
 }
@@ -180,7 +187,7 @@ pub trait VisitSensor: Send {
     /// Start to look after a sleeping project, given its cgroup number.
     ///
     /// It remembers the connections that are open now. A browser may send its next request over one
-    /// of them, and that never shows up as a new visitor.
+    /// of them, and that never shows up as a new visitor. A request that waits there already counts too.
     fn attend(&mut self, project: &ProjectId, cgroup_id: u64) -> Result<(), ProbeError>;
 
     /// Stop looking after a project.
