@@ -13,6 +13,7 @@ mod machine;
 mod net_files;
 mod probe;
 mod processes;
+mod room;
 mod sensors;
 mod sock_diag;
 mod sockets;

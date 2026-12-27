@@ -35,6 +35,8 @@ fn looking_at_400_processes_takes_less_than_3_ms() {
     // An emulated machine is about ten times slower, see tests/vm/run.sh.
     let factor = if env::var_os("KENNEL_SLOW").is_some_and(|slow| slow == "1") { 10.0 } else { 1.0 };
     assert!(numbers.processes >= 400);
+    // This program has several threads, as the app does. That makes some calls to the kernel much slower.
+    assert!(numbers.cold < 20.0 * factor, "{numbers}");
     assert!(numbers.warm_median < 3.0 * factor, "{numbers}");
     assert!(numbers.visited < 0.1 * factor, "{numbers}");
 }

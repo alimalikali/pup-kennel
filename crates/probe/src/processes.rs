@@ -12,11 +12,11 @@ use kennel_core::{Process, ProcessKey};
 use rustix::{
     fs::{AtFlags, CWD, statat},
     param::{clock_ticks_per_second, page_size},
-    process::{Resource, getrlimit},
 };
 
 use crate::{
     files::{list_numbers, number, open_file, open_folder},
+    room::Room,
     stat::Stat,
     ticks::moment,
 };
@@ -29,9 +29,9 @@ pub struct ProcessTable {
     proc: OwnedFd,
     /// One for each process in the snapshot, in the same order.
     rows: Vec<Row>,
+    room: Room,
     /// How many more `stat` files may stay open.
-    room: usize,
-    most_open: usize,
+    free: usize,
     path: String,
     line: Vec<u8>,
     space: Vec<u8>,
@@ -40,7 +40,7 @@ pub struct ProcessTable {
 
 /// What the next refresh needs to know about a process.
 struct Row {
-    /// Stays open, because opening it costs as much as reading it.
+    /// Stays open from the second look on, because opening it costs as much as reading it.
     stat: Option<File>,
     /// Processor time when the rates were last taken.
     cpu_ticks: u64,
@@ -50,13 +50,11 @@ struct Row {
 
 impl ProcessTable {
     pub fn new(proc: &Path) -> io::Result<Self> {
-        // A laptop allows 1024 open files per program, and Kennel needs some for other things.
-        let limit = getrlimit(Resource::Nofile).current.unwrap_or(4096).min(16_384) as usize;
         Ok(Self {
             proc: open_folder(CWD, proc)?,
             rows: Vec::new(),
-            room: 0,
-            most_open: limit / 2,
+            room: Room::default(),
+            free: 0,
             path: String::new(),
             line: vec![0; 4096],
             space: Vec::new(),
@@ -74,7 +72,8 @@ impl ProcessTable {
     ) -> io::Result<()> {
         let mut pids = mem::take(&mut self.pids);
         list_numbers(&self.proc, &mut self.space, &mut pids)?;
-        self.room = self.most_open.saturating_sub(self.rows.iter().filter(|row| row.stat.is_some()).count());
+        self.room.prepare(&self.proc);
+        self.free = self.room.files.saturating_sub(self.rows.iter().filter(|row| row.stat.is_some()).count());
         // Both lists are sorted, so walking them side by side finds what came and what went.
         let mut known = mem::take(processes).into_iter().zip(mem::take(&mut self.rows)).peekable();
         processes.reserve(pids.len());
@@ -103,9 +102,16 @@ impl ProcessTable {
         elapsed: Option<Duration>,
     ) -> Option<(Process, Row)> {
         let pid = process.key.pid;
-        let length = match &row.stat {
-            Some(file) => file.read_at(&mut self.line, 0).ok()?,
-            None => self.open(pid, "stat")?.read_at(&mut self.line, 0).ok()?,
+        let length = if let Some(file) = &row.stat {
+            file.read_at(&mut self.line, 0).ok()?
+        } else {
+            let file = self.open(pid, "stat")?;
+            let length = file.read_at(&mut self.line, 0).ok()?;
+            if self.free > 0 {
+                self.free -= 1;
+                row.stat = Some(file);
+            }
+            length
         };
         let stat = Stat::parse(self.line.get(..length)?)?;
         if stat.start_ticks != process.key.start_ticks {
@@ -138,8 +144,7 @@ impl ProcessTable {
 
     fn first_sight(&mut self, pid: u32) -> Option<(Process, Row)> {
         let uid = self.owner(pid)?;
-        let file = self.open(pid, "stat")?;
-        let length = file.read_at(&mut self.line, 0).ok()?;
+        let length = self.open(pid, "stat")?.read_at(&mut self.line, 0).ok()?;
         let stat = Stat::parse(self.line.get(..length)?)?;
         let mut process = Process {
             key: ProcessKey { pid, start_ticks: stat.start_ticks },
@@ -154,14 +159,10 @@ impl ProcessTable {
             resident: 0,
             shared: 0,
         };
-        let mut row = Row { stat: None, cpu_ticks: stat.cpu_ticks, resident_pages: stat.resident_pages };
+        let row = Row { stat: None, cpu_ticks: stat.cpu_ticks, resident_pages: stat.resident_pages };
         // Kernel threads have no memory of their own, so there is nothing to ask for.
         if row.resident_pages > 0 {
             (process.resident, process.shared) = self.memory(pid)?;
-        }
-        if self.room > 0 {
-            self.room -= 1;
-            row.stat = Some(file);
         }
         Some((process, row))
     }
@@ -227,8 +228,11 @@ mod tests {
             fs::write(self.0.path().join(pid.to_string()).join("statm"), text).unwrap();
         }
 
+        /// A table that keeps files open, as it does after some looks.
         fn table(&self) -> ProcessTable {
-            ProcessTable::new(self.0.path()).unwrap()
+            let mut table = ProcessTable::new(self.0.path()).unwrap();
+            table.room.files = 100;
+            table
         }
     }
 
@@ -324,17 +328,19 @@ mod tests {
     }
 
     #[test]
-    fn works_without_room_for_open_files() {
+    fn keeps_files_open_from_the_second_look_on_while_there_is_room() {
         let proc = Proc::new();
         for pid in 1..=5 {
             proc.set(pid, b"node", 5, 0, 0);
         }
         let (mut table, mut processes) = (proc.table(), Vec::new());
-        table.most_open = 2;
-        table.refresh(&mut processes, 4, None).unwrap();
-        assert_eq!(table.rows.iter().filter(|row| row.stat.is_some()).count(), 2);
-        proc.set(5, b"last", 5, 0, 0);
-        table.refresh(&mut processes, 4, SECOND).unwrap();
-        assert_eq!((processes.len(), &*processes[4].name), (5, "last"));
+        table.room.files = 2;
+        let mut look = |name: &[u8]| {
+            proc.set(5, name, 5, 0, 0);
+            table.refresh(&mut processes, 4, None).unwrap();
+            assert_eq!((processes.len(), processes[4].name.as_bytes()), (5, name));
+            table.rows.iter().filter(|row| row.stat.is_some()).count()
+        };
+        assert_eq!([look(b"first"), look(b"second"), look(b"third")], [0, 2, 2]);
     }
 }
