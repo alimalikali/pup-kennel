@@ -42,8 +42,10 @@ No crate contains `unsafe` code of its own. System calls go through `rustix`.
 folder is `/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/app-pupkennel.slice/kennel-<id>.service`.
 
 **Command.** The user's own shell runs it, as `$SHELL -c '<command>'`, so it means the same as in a terminal.
-Aliases do not work, because the shell is not interactive. systemd must not expand `$` or `%` in it
-(`ExecStartEx` with `no-env-expand`).
+Aliases do not work, because the shell is not interactive. systemd must hand the command over as it is. It would
+replace `$NAME`, so Kennel doubles every `$`, which systemd turns back into one. `%` needs nothing: systemd
+leaves it alone in a unit that comes over D-Bus. (`ExecStartEx` with `no-env-expand` would be the direct way for
+`$`, but systemd 249 can't read that back from its own files after `daemon-reload` and then loses the project.)
 
 **Environment.** Node version managers live in the interactive startup files of the shell, and a program
 started from the menu never sees those. So Kennel asks the login shell once, in the project's folder, for its
@@ -88,17 +90,20 @@ A frozen server cannot answer, but the kernel still accepts connections for it. 
 50 ms and thaws the project when
 
 - a connection waits in the listener's queue, or
-- a connection that was already open when the project fell asleep receives at least 100 bytes at once. Browsers
-  reuse open connections, and those never show up in the queue. The limit keeps out the live-reload pings of an
-  open tab, which are 6 to 50 bytes.
+- a connection that was already open when the project fell asleep receives at least 100 bytes at once, or holds
+  that many unread bytes when the watcher looks for the first time. Browsers reuse open connections, and those
+  never show up in the queue. The limit keeps out the live-reload pings of an open tab, which are 6 to 50 bytes.
 
 A project must never sleep without a running watcher, because it would hang for everybody. So `sleep` starts the
 watcher first, checks again after freezing, and wakes the project if there is none. Whatever ends the watcher
-also wakes every sleeping project.
+also wakes every sleeping project: systemd runs `kennel wake --all` after it, even when Linux killed it.
 
 Automatic sleep is off until it is turned on per project. The project then sleeps after the chosen minutes with
-no visitor connected and less than 2% processor use. Projects that start containers can't sleep, because the
-containers run outside the unit.
+no visitor connected and less than 2% processor use. That is only for a project that listens on a port: nobody
+could visit another one, so nothing would wake it. While visitors can't be counted, every project stays awake.
+
+Projects that start containers can't sleep, because the containers run outside the unit. Neither can a project
+that Kennel did not start, until it is restarted with Kennel.
 
 ## Ports
 
@@ -116,7 +121,9 @@ folder. So the owner of a project's port is known without reading `/proc/<pid>/f
 
 The whole command is the holder, then its parents for as long as they are helpers of the same project (package
 runners, `sh -c`, runtimes, `make` and the like) with a single child, and then every descendant of the topmost
-one. It never includes an interactive shell, a terminal, an editor, an AI tool or anything of the desktop.
+one. What starts several servers on purpose, such as `turbo` or `concurrently`, may have more children, as long as
+all of them work in the project. The whole command never includes an interactive shell, a terminal, an editor, an
+AI tool, a browser that somebody looks at, `pm2` or anything of the desktop.
 
 Each process gets SIGTERM and 2 seconds, then SIGKILL, through a pidfd that was checked against the start time.
 Then Kennel waits up to 1 second for the port and reports who took it if it is taken again.
@@ -138,8 +145,8 @@ Every dev server outside Kennel can be saved as a project with everything filled
 
 ## The laptop
 
-Processes are grouped by project, by dev server and by app. An app is the topmost process below the desktop or
-a shell, with all its descendants. Everything of the system and the desktop is one group, "Linux and the rest".
+Processes are grouped by project, by dev server and by app. An app is the topmost process below the desktop, a
+shell or an AI tool, with all its descendants. Everything of the system and the desktop is one group, "Linux and the rest".
 Memory of a group is the private memory of its processes plus the largest shared part, so shared pages count
 once.
 
@@ -159,7 +166,8 @@ One sentence says what matters. The first rule that fits wins:
 | Calm | memory 60% used or more | All calm. Memory is the one to watch: Chrome holds 4.1 of your 16 GB. |
 | Calm | otherwise | All calm. Chrome uses the most memory, 4.1 of your 16 GB. |
 
-A new topic must hold for three looks in a row before the sentence changes, so it does not flicker.
+A new topic must come first in three looks in a row before the sentence changes, or in two when it is more
+serious, so it does not flicker. When the old topic is over, the sentence changes at once.
 
 ## Saved projects
 
