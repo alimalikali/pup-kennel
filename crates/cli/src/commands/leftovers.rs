@@ -9,11 +9,7 @@ use super::show::{Need, look, print};
 use crate::{
     args::Format,
     exit::Failure,
-    output::{
-        json,
-        page::Page,
-        text,
-    },
+    output::{json, page::Page, text},
     wiring::Parts,
 };
 

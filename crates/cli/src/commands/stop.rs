@@ -1,0 +1,59 @@
+//! Stopping projects and closing ports.
+
+use kennel_core::{
+    Port,
+    engine::{CloseError, Kennel},
+    traits::Stop,
+    words::one_line,
+};
+
+use crate::{
+    exit::{Exit, Failure},
+    output::{page::Page, text},
+    wiring::Parts,
+};
+
+/// `kennel stop <project or port>…`. Goes on when one of them can't be stopped.
+pub fn stop(parts: &Parts, targets: &[String], now: bool, yes: bool, page: &mut Page) -> Result<(), Failure> {
+    let kennel = parts.kennel()?;
+    let how = if now { Stop::Now } else { Stop::Gently };
+    let mut problems = Vec::new();
+    for target in targets {
+        // A number is always a port, also when it can't be one, such as 70000.
+        let digits = target.trim().trim_start_matches(':');
+        let is_port = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        let stopped = if is_port { close(&kennel, target, how, yes) } else { end(&kennel, target, how) };
+        match stopped {
+            Ok(said) => page.line(said),
+            Err(problem) => problems.push(problem),
+        }
+    }
+    Failure::all(problems)
+}
+
+fn end(kennel: &Kennel, typed: &str, how: Stop) -> Result<String, Failure> {
+    let project = kennel.find(typed)?;
+    kennel.stop(&project.id, how)?;
+    Ok(format!("Stopped {}", one_line(&project.name)))
+}
+
+fn close(kennel: &Kennel, typed: &str, how: Stop, yes: bool) -> Result<String, Failure> {
+    let port: Port = typed.parse().map_err(|problem| Failure::new(Exit::Usage, problem))?;
+    let closed = kennel.close_port_as(port, yes, how).map_err(|problem| not_closed(problem, yes))?;
+    let ports: Vec<Port> = [port].into_iter().chain(closed.also_closed).collect();
+    Ok(format!("Stopped {}. {}", one_line(&closed.holder.name), text::free(&ports)))
+}
+
+fn not_closed(problem: CloseError, yes: bool) -> Failure {
+    match problem {
+        // Whoever said yes already gets this only for what the command itself runs in.
+        CloseError::NotADevServer { port, holder } if yes => Failure::new(
+            Exit::Failed,
+            format!("Port {port} is used by {}, which this command runs in", one_line(&holder.name)),
+        ),
+        CloseError::NotADevServer { port, .. } => {
+            Failure::from(problem).with_next(format!("To stop it anyway, run: kennel stop {port} --yes"))
+        }
+        problem => problem.into(),
+    }
+}
