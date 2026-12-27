@@ -78,7 +78,7 @@ impl Cgroups {
         for entry in list(&slice)? {
             let Some(project) = entry.file_name().to_str().ok().and_then(names::project_of) else { continue };
             let Some(folder) = open(slice.as_fd(), entry.file_name(), OFlags::DIRECTORY)? else { continue };
-            units.extend(read_unit(project, folder, &mut buffer)?);
+            units.extend(read_unit(project, &folder, &mut buffer)?);
         }
         Ok(units)
     }
@@ -118,7 +118,7 @@ impl Cgroups {
     /// The processes of a unit. Empty when it has none or does not exist.
     pub fn pids(&self, unit: &str) -> io::Result<Vec<u32>> {
         let Some(folder) = self.folder(unit)? else { return Ok(Vec::new()) };
-        Ok(read_pids(folder, &mut Vec::with_capacity(BUFFER))?)
+        Ok(read_pids(&folder, &mut Vec::with_capacity(BUFFER))?)
     }
 
     /// The folder of a unit, or `None` when it does not exist.
@@ -128,7 +128,7 @@ impl Cgroups {
 }
 
 /// The numbers of one project. `None` when it has no processes, or ended while we were reading.
-fn read_unit(project: ProjectId, folder: OwnedFd, buffer: &mut Vec<u8>) -> Result<Option<Unit>, Errno> {
+fn read_unit(project: ProjectId, folder: &OwnedFd, buffer: &mut Vec<u8>) -> Result<Option<Unit>, Errno> {
     let mut number = |file: &CStr, keys: &[&str]| -> Result<u64, Errno> {
         Ok(read_file(folder.as_fd(), file, buffer)?.map_or(0, |text| sum_of(text, keys)))
     };
@@ -138,29 +138,29 @@ fn read_unit(project: ProjectId, folder: OwnedFd, buffer: &mut Vec<u8>) -> Resul
     // `cgroup.events` says when the last process has stopped. A process that waits for a slow disk
     // can delay that for long, and the project must not count as running meanwhile.
     let frozen = number(c"cgroup.freeze", &[])? == 1;
-    let cgroup_id = fstat(&folder)?.st_ino;
+    let cgroup_id = fstat(folder)?.st_ino;
     // The processes come last: if the folder is still there now, it was there for every number above.
-    let pids = read_pids(folder, buffer)?;
+    let pids = read_pids(&folder, buffer)?;
     Ok((!pids.is_empty()).then_some(Unit { project, cgroup_id, frozen, pids, memory, swapped, cpu_usec }))
 }
 
 /// The processes in a cgroup folder and in every folder below it.
-fn read_pids(folder: OwnedFd, buffer: &mut Vec<u8>) -> Result<Vec<u32>, Errno> {
+fn read_pids(folder: &OwnedFd, buffer: &mut Vec<u8>) -> Result<Vec<u32>, Errno> {
     let mut pids = Vec::new();
-    let mut folders = vec![folder];
-    while let Some(folder) = folders.pop() {
-        if let Some(text) = read_file(folder.as_fd(), c"cgroup.procs", buffer)? {
-            // The kernel writes 0 for a process that this program can't see.
-            pids.extend(text.lines().filter_map(|line| line.parse::<u32>().ok()).filter(|pid| *pid != 0));
-        }
-        // A folder has one link for each folder in it, and two of its own. Listing it is the slowest
-        // step, and projects almost never have folders below. Some file systems always say 1.
-        if fstat(&folder)?.st_nlink == 2 {
-            continue;
-        }
-        for entry in list(&folder)? {
+    if let Some(text) = read_file(folder.as_fd(), c"cgroup.procs", buffer)? {
+        // The kernel writes 0 for a process that this program can't see.
+        pids.extend(text.lines().filter_map(|line| line.parse::<u32>().ok()).filter(|pid| *pid != 0));
+    }
+    // A folder has one link for each folder in it, and two of its own. Listing it is the slowest step,
+    // and projects almost never have folders below. Some file systems always say 1.
+    if fstat(folder)?.st_nlink != 2 {
+        for entry in list(folder)? {
             if !matches!(entry.file_name().to_bytes(), b"." | b"..") && entry.file_type().is_dir() {
-                folders.extend(open(folder.as_fd(), entry.file_name(), OFlags::DIRECTORY)?);
+                // One after the other, so that few files are open at once. Linux lets a program with
+                // several threads wait for 10 ms and more each time it opens many.
+                if let Some(below) = open(folder.as_fd(), entry.file_name(), OFlags::DIRECTORY)? {
+                    pids.extend(read_pids(&below, buffer)?);
+                }
             }
         }
     }

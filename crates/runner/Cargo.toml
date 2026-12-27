@@ -16,5 +16,8 @@ serde.workspace = true
 tempfile.workspace = true
 zbus.workspace = true
 
+[dev-dependencies]
+kennel-core = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

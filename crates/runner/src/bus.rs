@@ -7,7 +7,7 @@ use std::{
     os::unix::net::UnixStream,
     path::Path,
     pin::Pin,
-    sync::{Arc, Condvar, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
     thread,
     time::Duration,
 };
@@ -99,30 +99,28 @@ pub struct Bus {
 }
 
 impl Bus {
-    /// Connect. `runtime` is the runtime folder of the user's session.
-    pub fn connect(runtime: &Path) -> Result<Self, zbus::Error> {
-        let (connection, news) = block_on(async {
-            // The address in the environment comes second: a program that runs in a session of its own
-            // may have another bus there, on which nobody knows systemd.
-            let builder = match UnixStream::connect(runtime.join("bus")) {
-                Ok(stream) => Builder::unix_stream(stream),
-                Err(_) => Builder::session(),
-            };
-            let connection = builder.method_timeout(LIMIT).build().await?;
-            let finished = MatchRule::builder()
-                .msg_type(message::Type::Signal)
-                .sender(SYSTEMD)
-                .interface(MANAGER)
-                .member("JobRemoved")
-                .build()?;
-            let news = MessageStream::for_match_rule(finished, &connection, None).await?;
-            connection.call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), "Subscribe", &()).await?;
-            Ok::<_, zbus::Error>((connection, news))
-        })?;
+    /// Connect. `session` is the runtime folder of the user's session.
+    ///
+    /// A thread of its own keeps the connection going and writes down the results of jobs. That is also
+    /// how a bus that takes the call and then says nothing can't hold up more than [`LIMIT`].
+    pub fn connect(session: &Path) -> Result<Self, zbus::Error> {
         let jobs = Arc::new(Jobs::default());
-        let listener = Arc::clone(&jobs);
-        thread::Builder::new().name("systemd-jobs".into()).spawn(move || listener.listen(news))?;
-        Ok(Self { connection, jobs })
+        let (session, listener) = (session.to_owned(), Arc::clone(&jobs));
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new().name("systemd".into()).spawn(move || {
+            block_on(async {
+                let (connection, news) = open(&session).await.map_or_else(
+                    |error| (Err(error), None),
+                    |(connection, news)| (Ok(connection), Some(news)),
+                );
+                let is_wanted = sender.send(connection).is_ok();
+                if let Some(news) = news.filter(|_| is_wanted) {
+                    listener.listen(news).await;
+                }
+            });
+        })?;
+        let silence = |_| zbus::Error::Failure("the session bus does not answer".into());
+        Ok(Self { connection: receiver.recv_timeout(LIMIT).map_err(silence)??, jobs })
     }
 
     /// Whether the connection is lost.
@@ -225,6 +223,26 @@ impl Bus {
     }
 }
 
+/// Connect, and ask systemd to tell when a job is finished.
+async fn open(session: &Path) -> Result<(Connection, MessageStream), zbus::Error> {
+    // The address in the environment comes second: a program that runs in a session of its own may have
+    // another bus there, on which nobody knows systemd.
+    let builder = match UnixStream::connect(session.join("bus")) {
+        Ok(stream) => Builder::unix_stream(stream),
+        Err(_) => Builder::session(),
+    };
+    let connection = builder.method_timeout(LIMIT).build().await?;
+    let finished = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .sender(SYSTEMD)
+        .interface(MANAGER)
+        .member("JobRemoved")
+        .build()?;
+    let news = MessageStream::for_match_rule(finished, &connection, None).await?;
+    connection.call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), "Subscribe", &()).await?;
+    Ok((connection, news))
+}
+
 /// The results of finished jobs. A job may be finished before the answer that names it is read, so they
 /// are written down for whoever asks next.
 #[derive(Debug, Default)]
@@ -244,14 +262,12 @@ impl Jobs {
     const KEPT: usize = 64;
 
     /// Write results down until the connection is lost.
-    fn listen(&self, mut news: MessageStream) {
-        block_on(async {
-            while let Some(message) = poll_fn(|context| Pin::new(&mut news).poll_next(context)).await {
-                if let Ok(message) = message {
-                    self.write_down(&message);
-                }
+    async fn listen(&self, mut news: MessageStream) {
+        while let Some(message) = poll_fn(|context| Pin::new(&mut news).poll_next(context)).await {
+            if let Ok(message) = message {
+                self.write_down(&message);
             }
-        });
+        }
         self.book.lock().unwrap_or_else(PoisonError::into_inner).closed = true;
         self.news.notify_all();
     }

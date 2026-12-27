@@ -26,6 +26,7 @@ use kennel_runner::{SystemdSupervisor, WatcherLock};
 /// How long something may take here. Emulated machines are slow.
 const LONG: Duration = Duration::from_secs(60);
 
+static CHECKED: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
 
 fn main() -> ExitCode {
@@ -45,6 +46,9 @@ fn main() -> ExitCode {
         _ => {}
     }
     let desk = Desk::new(paths, supervisor);
+    for word in &words {
+        check(PARTS.iter().any(|(name, _)| word == name), format!("there is a part \"{word}\""));
+    }
     for (name, part) in PARTS {
         if words.is_empty() || words.iter().any(|word| word == name) {
             println!("-- {name}");
@@ -52,7 +56,7 @@ fn main() -> ExitCode {
         }
     }
     let failed = FAILED.load(Ordering::Relaxed);
-    println!("{failed} checks failed");
+    println!("{failed} of {} checks failed", CHECKED.load(Ordering::Relaxed));
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
@@ -78,6 +82,7 @@ const PARTS: &[Part] = &[
 /// Print a check, and count it when it failed.
 fn check(good: bool, what: impl AsRef<str>) {
     println!("{} {}", if good { "ok    " } else { "FAILED" }, what.as_ref());
+    CHECKED.fetch_add(1, Ordering::Relaxed);
     if !good {
         FAILED.fetch_add(1, Ordering::Relaxed);
     }
