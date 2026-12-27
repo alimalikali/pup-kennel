@@ -9,6 +9,7 @@ mod tests;
 
 use std::{
     collections::VecDeque,
+    convert::Infallible,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -34,10 +35,30 @@ use crate::{
     window::Emit,
 };
 
+/// What people asked for and is not done yet.
+pub struct Unfinished(Receiver<Infallible>);
+
+impl Unfinished {
+    /// Wait until everything is done, once the sender for requests is dropped. Somebody may close the window
+    /// right after a click, and half a restart is a project that stopped.
+    pub fn wait(self) {
+        // Nobody ever sends anything. This ends when the last thread with work let go of its sender.
+        let _ = self.0.recv();
+    }
+}
+
+/// Holds up [`Unfinished::wait`] for as long as it lives.
+type Work = Sender<Infallible>;
+
 /// Start the worker. `home` is written as `~` in what it says.
 ///
-/// It ends when the sender is dropped, and does not wait for tasks that still run: systemd does the work.
-pub fn spawn(kennel: Arc<Kennel>, monitor: Monitor, home: PathBuf, emit: Emit) -> Sender<Request> {
+/// It ends when the sender is dropped. How a project comes up is up to systemd then.
+pub fn spawn(
+    kennel: Arc<Kennel>,
+    monitor: Monitor,
+    home: PathBuf,
+    emit: Emit,
+) -> (Sender<Request>, Unfinished) {
     start(kennel, monitor, home, emit, Box::new(RealDesktop))
 }
 
@@ -47,8 +68,9 @@ fn start(
     home: PathBuf,
     emit: Emit,
     desktop: Box<dyn Desktop>,
-) -> Sender<Request> {
+) -> (Sender<Request>, Unfinished) {
     let (requests, inbox) = mpsc::channel();
+    let (work, unfinished) = mpsc::channel();
     let (news, for_looker) = mpsc::channel();
     let strays = Arc::default();
     let looker =
@@ -63,10 +85,15 @@ fn start(
         lines: Mutex::default(),
         is_picking: AtomicBool::new(false),
     });
-    worker.aside(move |_| looker.run(&for_looker));
+    // The looker also saves the settings.
+    let looking = work.clone();
+    worker.aside(move |_| {
+        looker.run(&for_looker);
+        drop(looking);
+    });
     let serving = Arc::clone(&worker);
-    worker.aside(move |_| serving.serve(&inbox));
-    requests
+    worker.aside(move |_| serving.serve(&inbox, &work));
+    (requests, Unfinished(unfinished))
 }
 
 struct Worker {
@@ -84,13 +111,13 @@ struct Worker {
 }
 
 impl Worker {
-    fn serve(self: &Arc<Self>, inbox: &Receiver<Request>) {
+    fn serve(self: &Arc<Self>, inbox: &Receiver<Request>, work: &Work) {
         for request in inbox {
             match request {
                 Request::Pace(pace) => self.tell(News::Pace(pace)),
                 Request::FollowLog(id) => self.tell(News::Follow(id)),
                 Request::SetSettings(settings) => self.tell(News::SetSettings(settings)),
-                Request::Do(task) => self.line_up(task),
+                Request::Do(task) => self.line_up(task, work.clone()),
                 Request::Suggest(dir) => self.aside(move |worker| {
                     let suggestion = detect::suggest(&dir);
                     (worker.emit)(Event::Suggested(dir, suggestion));
@@ -141,7 +168,7 @@ impl Worker {
 
     /// Start a task, or put it behind the tasks that it has to wait for. A task that is there already is
     /// not done twice.
-    fn line_up(self: &Arc<Self>, task: Task) {
+    fn line_up(self: &Arc<Self>, task: Task, work: Work) {
         let mut lines = lock(&self.lines);
         let line = lines.iter_mut().find(|line| line.front().is_some_and(|first| excludes(first, &task)));
         if let Some(line) = line {
@@ -153,7 +180,11 @@ impl Worker {
         lines.push(VecDeque::from([task.clone()]));
         drop(lines);
         let (worker, first) = (Arc::clone(self), task.clone());
-        if let Err(message) = on_a_thread(move || worker.work_off(first)) {
+        let work_off = move || {
+            worker.work_off(first);
+            drop(work);
+        };
+        if let Err(message) = on_a_thread(work_off) {
             self.next_after(&task);
             self.end(task, Outcome::Failed { message, last_lines: Vec::new(), offer: None });
         }

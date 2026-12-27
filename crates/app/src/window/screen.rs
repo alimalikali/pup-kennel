@@ -99,6 +99,11 @@ impl Screen {
         *self.requests.borrow_mut() = Some(requests);
     }
 
+    /// The worker ends when it did what it was asked for until now.
+    pub fn ask_no_more(&self) {
+        self.requests.take();
+    }
+
     /// Take in what the worker says, without drawing it yet.
     pub fn hear(&self, event: Event) {
         self.change(|state| state.hear(event));

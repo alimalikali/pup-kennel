@@ -55,7 +55,7 @@ fn open() -> Result<(), Box<dyn Error>> {
     let paths = Paths::from_env()?;
     // The app can be started again before this window is there.
     let (show, shown) = mpsc::channel();
-    let _guard = match claim(&paths, move || {
+    let guard = match claim(&paths, move || {
         let _ = show.send(());
     }) {
         Ok(Claim::First(guard)) => Some(guard),
@@ -77,12 +77,21 @@ fn open() -> Result<(), Box<dyn Error>> {
     let store = ProjectStore::new(&paths.store);
     let monitor = Monitor::new(Box::new(KernelProbe::new()?), supervisor, store, uid, home.clone());
     let options = window::Options { home: home.clone() };
+    let mut unfinished = None;
     let start = |emit: window::Emit| {
         let to_front = Arc::clone(&emit);
         thread::spawn(move || shown.iter().for_each(|()| to_front(messages::Event::Show)));
-        shell::worker::spawn(Arc::new(kennel), monitor, home, emit)
+        let (requests, tasks) = shell::worker::spawn(Arc::new(kennel), monitor, home, emit);
+        unfinished = Some(tasks);
+        requests
     };
-    Ok(window::run(start, options)?)
+    let result = window::run(start, options);
+    // The app can be opened again while the last tasks are being done.
+    drop(guard);
+    if let Some(tasks) = unfinished {
+        tasks.wait();
+    }
+    Ok(result?)
 }
 
 /// The command beside this program, for systemd to run. After an update, the path of a running program ends

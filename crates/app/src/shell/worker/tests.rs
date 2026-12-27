@@ -73,6 +73,7 @@ struct Laptop {
 struct Window {
     requests: Sender<Request>,
     events: Receiver<Event>,
+    unfinished: Unfinished,
 }
 
 impl Laptop {
@@ -133,8 +134,8 @@ impl Laptop {
             Monitor::new(Box::new(linux.probe()), Arc::new(linux.clone()), self.store(), UID, home.clone());
         let (sender, events) = mpsc::channel();
         let emit: Emit = Arc::new(move |event| drop(sender.send(event)));
-        let requests = start(Arc::new(kennel), monitor, home, emit, Box::new(desktop));
-        let window = Window { requests, events };
+        let (requests, unfinished) = start(Arc::new(kennel), monitor, home, emit, Box::new(desktop));
+        let window = Window { requests, events, unfinished };
         assert!(matches!(window.next(), Event::Looked(_)), "the window waits for the first look");
         assert_eq!(window.next(), Event::Settings(Settings::default()));
         window
@@ -633,14 +634,36 @@ fn it_ends_when_the_window_closes_and_waits_for_nothing() {
     let laptop = Laptop::new();
     laptop.linux.state().silent = true;
     let slow = laptop.save("Slow", 3000);
-    let Window { requests, events } = laptop.window();
+    let Window { requests, events, unfinished } = laptop.window();
     requests.send(Request::Do(start_of(&slow))).unwrap();
     while events.recv_timeout(LONG).unwrap() != Event::Began(start_of(&slow)) {}
     drop(requests);
     let start = Instant::now();
+    unfinished.wait();
+    assert!(start.elapsed() < Duration::from_secs(5), "the project comes up without Kennel");
     // The task holds on to its way to speak, but nobody looks any more.
     while events.recv_timeout(Duration::from_millis(1500)).is_ok() {
         assert!(start.elapsed() < LONG, "it still looks");
     }
     assert!(laptop.linux.calls().contains(&"start slow".into()));
+}
+
+#[test]
+fn what_was_asked_for_is_done_also_when_the_window_closes() {
+    let laptop = Laptop::new();
+    let web = laptop.save("Web", 3000);
+    laptop.linux.state().stubborn.push(web.clone());
+    let window = laptop.window();
+    window.does(&start_of(&web));
+    window.ask(Request::Do(Task::Restart(web.clone())));
+    drop(window.requests);
+    let linux = laptop.linux.clone();
+    let stopped = web.clone();
+    let person = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        linux.stop(&stopped, Stop::Now).unwrap();
+    });
+    window.unfinished.wait();
+    assert!(person.is_finished(), "it did not wait for the restart");
+    assert_eq!(laptop.linux.calls().last().unwrap(), "start web");
 }
