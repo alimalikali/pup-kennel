@@ -20,6 +20,11 @@ PATH=$(realpath "${1:?"the folder with kennel"}"):$PATH
 command -v kennel >/dev/null || { echo "There is no kennel in $1" >&2; exit 2; }
 systemctl --user show-environment >/dev/null || { echo "This needs a systemd session of this user" >&2; exit 2; }
 
+# What a service runs was set up on purpose, so it never counts as left running. Machines for tests run this inside
+# of a service. A terminal window has a scope of its own, and so has this.
+[ -n "${E2E_SCOPE-}" ] || E2E_SCOPE=1 exec systemd-run --user --scope --quiet bash "$0" "$@"
+unset E2E_SCOPE
+
 work=$(mktemp -d)
 export HOME=$work/home
 unset XDG_CONFIG_HOME XDG_STATE_HOME PUP_PORTMAN_HOME NO_COLOR
