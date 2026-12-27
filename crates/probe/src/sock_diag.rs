@@ -300,7 +300,10 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{TcpListener, TcpStream};
+    use std::{
+        net::{TcpListener, TcpStream},
+        os::unix::net::UnixDatagram,
+    };
 
     use super::*;
 
@@ -381,6 +384,25 @@ mod tests {
             }
         }
         assert_eq!(messages(&refusal(i32::MIN), 1).next(), Some((0, Message::Refused(Errno::PROTO))));
+    }
+
+    #[test]
+    fn asks_again_after_an_interrupted_list() {
+        // The other end of this pair stands in for the kernel. Its answers wait before the questions come.
+        let (socket, kernel) = UnixDatagram::pair().unwrap();
+        let answer = |sequence, flags, ports: [u16; 2]| {
+            for port in ports {
+                kernel.send(&message(LIST, flags, sequence, &listener(port, 0, 1))).unwrap();
+            }
+            kernel.send(&message(DONE, flags, sequence, &[0; 4])).unwrap();
+        };
+        answer(1, 2 | INTERRUPTED, [3000, 3001]);
+        answer(2, 2, [3000, 3002]);
+        let mut diag = SockDiag { socket: socket.into(), ..SockDiag::new().unwrap() };
+        let mut found = Vec::new();
+        diag.list(LISTENING, &[], &mut found).unwrap();
+        let ports: Vec<_> = found.iter().filter_map(|it| it.id.port()).map(Port::get).collect();
+        assert_eq!(ports, [3000, 3002]);
     }
 
     #[test]
