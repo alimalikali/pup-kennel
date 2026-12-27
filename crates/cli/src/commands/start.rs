@@ -154,12 +154,17 @@ pub struct Waiting;
 
 impl Waiting {
     pub fn for_start_of(project: &Project) -> Self {
+        let name = one_line(&project.name);
+        match project.port {
+            Some(port) => Self::until(&format!("{name} to listen on port {port}")),
+            None => Self::until(&format!("{name} to start")),
+        }
+    }
+
+    /// `what` goes on after `Waiting for`.
+    pub fn until(what: &str) -> Self {
         if io::stderr().is_terminal() {
-            let what = match project.port {
-                Some(port) => format!("to listen on port {port}"),
-                None => "to start".to_owned(),
-            };
-            let line = format!("Waiting for {} {what}…", one_line(&project.name));
+            let line = format!("Waiting for {what}…");
             // In one row, also with the ^C that a terminal adds, because only one is erased.
             let _ = write!(io::stderr(), "{}", cut(&line, columns(io::stderr()).saturating_sub(3)));
         }
