@@ -413,12 +413,23 @@ impl State {
 
     /// What to draw now.
     pub fn view(&self) -> View {
+        let view = View {
+            panel_icon: self.settings.tray_icon,
+            typed: self.search.typed().to_owned(),
+            answers: self.search.found(),
+            selected_answer: self.search.selected(),
+            done: (self.notices.done().0.to_owned(), self.notices.done().1),
+            about: self.about,
+            trouble: self.notices.trouble(),
+            form: self.form.as_ref().map(Form::view).unwrap_or_default(),
+            form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
+                .map(|field| self.form.as_ref().map_or("", |form| form.text(field)).to_owned()),
+            form_commands: self.form.as_ref().map(Form::commands).unwrap_or_default(),
+            sleep_choices: self.form.as_ref().map(Form::sleep_choices).unwrap_or_default(),
+            ..View::default()
+        };
         let Some(overview) = &self.overview else {
-            return View {
-                headline: "Looking at your laptop…".to_owned(),
-                panel_icon: self.settings.tray_icon,
-                ..View::default()
-            };
+            return View { headline: "Looking at your laptop…".to_owned(), ..view };
         };
         let left_running = entries::strays(self.strays(true), &self.running, overview.taken_at);
         View {
@@ -445,18 +456,7 @@ impl State {
             others: entries::strays(self.strays(false), &self.running, overview.taken_at),
             ports: ports(overview),
             memory: memory(&overview.groups, &overview.machine, self.width),
-            panel_icon: self.settings.tray_icon,
-            typed: self.search.typed().to_owned(),
-            answers: self.search.found(),
-            selected_answer: self.search.selected(),
-            done: (self.notices.done().0.to_owned(), self.notices.done().1),
-            about: self.about,
-            trouble: self.notices.trouble(),
-            form: self.form.as_ref().map(Form::view).unwrap_or_default(),
-            form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
-                .map(|field| self.form.as_ref().map_or("", |form| form.text(field)).to_owned()),
-            form_commands: self.form.as_ref().map(Form::commands).unwrap_or_default(),
-            sleep_choices: self.form.as_ref().map(Form::sleep_choices).unwrap_or_default(),
+            ..view
         }
     }
 }
@@ -669,6 +669,17 @@ mod tests {
         state.hear(Event::Settings(Settings { tray_icon: true }));
         state.hear(Event::Settings(Settings { tray_icon: false }));
         assert!(!state.view().panel_icon);
+    }
+
+    #[test]
+    fn everything_works_that_needs_no_look_at_the_laptop() {
+        let mut state = State::new(HOME.into());
+        state.hear(Event::LookFailed("projects.toml has a mistake in it".into()));
+        assert_eq!(state.view().trouble.message, "projects.toml has a mistake in it");
+        state.show_about();
+        state.add_folder();
+        assert!(state.view().about && state.view().form.open);
+        assert_eq!(state.view().headline, "Looking at your laptop…");
     }
 
     #[test]
