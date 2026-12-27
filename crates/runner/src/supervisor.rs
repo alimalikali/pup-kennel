@@ -208,25 +208,24 @@ impl Supervisor for SystemdSupervisor {
         }
         let bus = self.bus()?;
         let unit = names::unit_of(project);
-        let limit = match how {
-            Stop::Gently => GENTLY,
-            Stop::Now => {
-                // What goes wrong here, the stop below will tell.
-                let _ = bus.kill(&unit);
-                FORCED
-            }
-        };
-        // A sleeping project can't tidy up, and newer versions of systemd refuse to stop one.
-        let _ = self.wake(project);
+        if how == Stop::Gently {
+            // A sleeping project can't tidy up, and newer versions of systemd refuse to stop one.
+            let _ = self.wake(project);
+        }
         let start = Instant::now();
-        match bus.stop(&unit, limit) {
+        let (limit, asked) = match how {
+            Stop::Gently => (GENTLY, bus.stop(&unit, GENTLY)),
+            // Sleeping processes end too. Don't wake them for it: systemd may never answer when a
+            // project ends before it is awake.
+            Stop::Now => (FORCED, bus.kill(&unit)),
+        };
+        match asked {
             // It may have ended by itself meanwhile.
             Ok(()) | Err(Refusal::NoUnit) => {}
             Err(refusal) => return Err(explain(refusal, "stop", project)),
         }
-        // Many commands answer a request to end with a bad exit code. That is no failure to tell.
-        let _ = bus.reset(&unit);
-        while self.runs(project)? {
+        // systemd removes the folder when it knows that the last process has ended.
+        while self.cgroups.folder(&unit).map_err(|error| self.unreadable(error))?.is_some() {
             if start.elapsed() >= limit {
                 return Err(SupervisorError::TimedOut {
                     action: "stop",
@@ -236,6 +235,9 @@ impl Supervisor for SystemdSupervisor {
             }
             thread::sleep(PAUSE);
         }
+        // A forced project counts as failed, and many commands answer a request to end with a bad exit
+        // code. That is no failure to tell.
+        let _ = bus.reset(&unit);
         Ok(())
     }
 

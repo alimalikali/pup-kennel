@@ -26,6 +26,10 @@ use kennel_runner::{SystemdSupervisor, WatcherLock};
 /// How long something may take here. Emulated machines are slow.
 const LONG: Duration = Duration::from_secs(60);
 
+/// How long something may take here that needs milliseconds on a laptop. When systemd does not answer,
+/// it takes longer.
+const MOMENT: Duration = Duration::from_secs(4);
+
 static CHECKED: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
 
@@ -73,6 +77,7 @@ const PARTS: &[Part] = &[
     ("failures", tells_how_a_run_ended),
     ("start", says_why_a_start_failed),
     ("sleep", sleeps_and_wakes),
+    ("busy", forces_on_a_busy_laptop),
     ("watcher", nothing_sleeps_unattended),
     ("reload", survives_a_reload),
     ("memory", gives_memory_back),
@@ -86,6 +91,11 @@ fn check(good: bool, what: impl AsRef<str>) {
     if !good {
         FAILED.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// The same for something that must not take longer than a [`MOMENT`].
+fn check_quick(good: bool, took: Duration, what: impl AsRef<str>) {
+    check(good && took < MOMENT, what);
 }
 
 /// Wait until something is true.
@@ -280,7 +290,8 @@ fn serves_and_stops(desk: &Desk) {
         format!("it is seen: {unit:?}"),
     );
     let (stopped, took) = timed(|| desk.supervisor.stop(&id, Stop::Gently));
-    check(stopped.is_ok() && desk.unit(&id).is_none(), format!("it stops in {took:?}: {stopped:?}"));
+    let ended = stopped.is_ok() && desk.unit(&id).is_none();
+    check_quick(ended, took, format!("it stops in {took:?}: {stopped:?}"));
     check(!answers(port, LONG), "its port is free");
     check(desk.end(&id).is_none(), "a run that was stopped is no failure");
     let again = desk.supervisor.stop(&id, Stop::Gently);
@@ -291,7 +302,7 @@ fn serves_and_stops(desk: &Desk) {
     let ((), took) = timed(|| desk.stop(&id));
     start(port);
     check(soon(|| answers(port, LONG)), "it starts right after it was stopped");
-    check(desk.unit(&id).is_some(), format!("and is seen again. Forcing it took {took:?}"));
+    check_quick(desk.unit(&id).is_some(), took, format!("and is seen again. Forcing it took {took:?}"));
     desk.stop(&id);
 }
 
@@ -313,7 +324,17 @@ fn forces_what_does_not_end(desk: &Desk) {
     check((4..12).contains(&took.as_secs()), format!("after five seconds: {took:?}"));
     let (id, _) = desk.serve("stubborn", "stubborn");
     let (stopped, took) = timed(|| desk.supervisor.stop(&id, Stop::Now));
-    check(stopped.is_ok() && took.as_secs() < 4, format!("or at once: {took:?} {stopped:?}"));
+    check_quick(stopped.is_ok(), took, format!("or at once: {took:?} {stopped:?}"));
+    let (id, _) = desk.serve("stubborn", "stubborn");
+    let (both, took) = timed(|| {
+        thread::scope(|scope| {
+            let gently = scope.spawn(|| desk.supervisor.stop(&id, Stop::Gently));
+            thread::sleep(Duration::from_millis(500));
+            [desk.supervisor.stop(&id, Stop::Now), gently.join().unwrap()]
+        })
+    });
+    let ended = both.iter().all(Result::is_ok) && desk.unit(&id).is_none() && desk.end(&id).is_none();
+    check_quick(ended, took, format!("or when patience is over: {took:?} {both:?}"));
 }
 
 fn tells_how_a_run_ended(desk: &Desk) {
@@ -366,20 +387,16 @@ fn sleeps_and_wakes(desk: &Desk) {
     let (id, port) = desk.serve("sleeper", "helpers");
     let used = |desk: &Desk| desk.unit(&id).map_or(0, |unit| unit.cpu_usec);
     let (slept, took) = timed(|| desk.supervisor.sleep(&id));
-    check(
-        slept.is_ok() && desk.unit(&id).is_some_and(|unit| unit.frozen),
-        format!("it sleeps after {took:?}: {slept:?}"),
-    );
+    let asleep = slept.is_ok() && desk.unit(&id).is_some_and(|unit| unit.frozen);
+    check_quick(asleep, took, format!("it sleeps after {took:?}: {slept:?}"));
     let before = used(desk);
     check(!answers(port, Duration::from_secs(1)), "nobody answers");
     check(used(desk) == before, "it uses no processor time");
     let again = desk.supervisor.sleep(&id);
     check(again.is_ok(), format!("putting it to sleep twice is fine: {again:?}"));
     let (woke, took) = timed(|| desk.supervisor.wake(&id));
-    check(
-        woke.is_ok() && desk.unit(&id).is_some_and(|unit| !unit.frozen),
-        format!("it wakes after {took:?}: {woke:?}"),
-    );
+    let awake = woke.is_ok() && desk.unit(&id).is_some_and(|unit| !unit.frozen);
+    check_quick(awake, took, format!("it wakes after {took:?}: {woke:?}"));
     check(answers(port, LONG), "it answers again");
     let again = desk.supervisor.wake(&id);
     check(again.is_ok(), format!("waking it twice is fine: {again:?}"));
@@ -388,10 +405,8 @@ fn sleeps_and_wakes(desk: &Desk) {
         let pids = desk.unit(&id).map(|unit| unit.pids).unwrap_or_default();
         let (stopped, took) = timed(|| desk.supervisor.stop(&id, how));
         let left: Vec<u32> = pids.into_iter().filter(|pid| is_alive(*pid)).collect();
-        check(
-            stopped.is_ok() && left.is_empty(),
-            format!("asleep, {how:?} ends it in {took:?}: {stopped:?} {left:?}"),
-        );
+        let ended = stopped.is_ok() && left.is_empty();
+        check_quick(ended, took, format!("asleep, {how:?} ends it in {took:?}: {stopped:?} {left:?}"));
         check(desk.end(&id).is_none(), "and that is no failure");
         desk.serve("sleeper", "helpers");
     }
@@ -399,6 +414,26 @@ fn sleeps_and_wakes(desk: &Desk) {
     let nobody = [desk.supervisor.sleep(&id), desk.supervisor.wake(&id)];
     let both = nobody.iter().all(|answer| matches!(answer, Err(SupervisorError::NotRunning(_))));
     check(both, format!("what does not run can't sleep or wake: {nobody:?}"));
+}
+
+/// When the processor is busy, forced processes take a while to end. systemd may never answer a request
+/// about a project that ends at that moment.
+fn forces_on_a_busy_laptop(desk: &Desk) {
+    // This work ends with this program, whatever happens here.
+    let work = ["-c", "0", "sh", "-c", "while kill -0 $PPID; do :; done"];
+    let mut work = [(); 4].map(|()| Command::new("taskset").args(work).spawn().unwrap());
+    let command = "exec taskset -c 0 chrt --idle 0 sh -c 'sleep 1000 & sleep 1000 & wait'";
+    let mut slowest = Duration::ZERO;
+    for _ in 0..5 {
+        let id = desk.start("patient", command);
+        desk.supervisor.sleep(&id).unwrap();
+        slowest = slowest.max(timed(|| desk.supervisor.stop(&id, Stop::Now).unwrap()).1);
+    }
+    for child in &mut work {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    check_quick(true, slowest, format!("asleep, Now takes at most {slowest:?} in 5 tries"));
 }
 
 /// The process of the watcher, as systemd knows it.
@@ -491,7 +526,8 @@ fn gives_memory_back(desk: &Desk) {
     if has_reclaim() {
         let gone = |(memory, swapped)| memory < before / 3 && swapped > before / 2;
         let given = soon(|| numbers().is_some_and(gone));
-        check(given, format!("memory goes to swap, asked in {took:?}: {before} to {:?}", numbers()));
+        let what = format!("memory goes to swap, asked in {took:?}: {before} to {:?}", numbers());
+        check_quick(given, took, what);
     } else {
         let stays = numbers().is_some_and(|(memory, _)| memory > before / 2);
         check(stays, format!("this Linux can't give memory back, so it stays: {before} to {:?}", numbers()));
@@ -500,7 +536,7 @@ fn gives_memory_back(desk: &Desk) {
         desk.supervisor.wake(&id).unwrap();
         answers(port, LONG)
     });
-    check(woke, format!("it wakes and answers after {took:?}"));
+    check_quick(woke, took, format!("it wakes and answers after {took:?}"));
     desk.stop(&id);
 }
 
