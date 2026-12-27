@@ -11,6 +11,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The programs are taken from here afterwards, so they have to be put here, also when somebody has set another
+# folder for all their builds.
+export CARGO_TARGET_DIR=target
 oldest_glibc=2.35 # Ubuntu 22.04
 target=x86_64-unknown-linux-gnu
 tools=target/package/tools
