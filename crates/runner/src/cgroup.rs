@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn reads_a_project_with_thousands_of_processes() {
         let root = tempfile::tempdir().unwrap();
-        let list: String = (1..=20_000).map(|pid| format!("{pid}\n")).collect();
+        let list = (1..=20_000).map(|pid| format!("{pid}\n")).collect::<Vec<_>>().concat();
         pretend(&root.path().join("kennel-shop.service"), &list);
         assert_eq!(Cgroups::at(root.path()).units().unwrap()[0].pids.len(), 20_000);
     }

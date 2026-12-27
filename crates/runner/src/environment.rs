@@ -295,7 +295,7 @@ two'
     /// The processes whose numbers a startup file wrote down, as far as they still run.
     fn running(desk: &Desk) -> Vec<String> {
         let pids = desk.read("pids");
-        assert!(!pids.is_empty());
+        assert_ne!(pids, "");
         pids.lines()
             .filter(|pid| {
                 let state = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();

@@ -3,6 +3,8 @@
 //! Needs a user session of systemd and python3. `tests/vm/run.sh` gives it a fresh Ubuntu. The program
 //! is its own `kennel`: systemd starts it again as the watcher.
 
+#![allow(clippy::unwrap_used, reason = "a machine that can't even do that is a failed check too")]
+
 use std::{
     env, fs, io,
     io::{Read, Write},
@@ -54,7 +56,10 @@ fn main() -> ExitCode {
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
-const PARTS: &[(&str, fn(&Desk))] = &[
+/// Checks that belong together, by the name that runs only them.
+type Part = (&'static str, fn(&Desk));
+
+const PARTS: &[Part] = &[
     ("doctor", doctor),
     ("command", command_and_environment),
     ("input", input_never_ends),

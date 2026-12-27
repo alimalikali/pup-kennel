@@ -240,9 +240,8 @@ impl Supervisor for SystemdSupervisor {
         let bus = self.bus()?;
         let _turn = self.turn()?;
         self.start_watcher(&bus)?;
-        let asleep = self.freeze(&bus, project).and_then(|()| match self.is_watched()? {
-            true => Ok(()),
-            false => Err(SupervisorError::NoWatcher("it ended at once".into())),
+        let asleep = self.freeze(&bus, project).and_then(|()| self.is_watched()).and_then(|is_watched| {
+            is_watched.then_some(()).ok_or_else(|| SupervisorError::NoWatcher("it ended at once".into()))
         });
         if asleep.is_err() {
             // Nothing may sleep unattended, whatever went wrong.

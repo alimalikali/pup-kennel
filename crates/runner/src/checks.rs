@@ -18,15 +18,16 @@ pub fn checks(paths: &Paths) -> Vec<Check> {
     let session = paths.runtime.parent().unwrap_or(Path::new("/"));
     let version = Bus::connect(session).map_err(|error| error.to_string());
     let version = version.and_then(|bus| bus.version().map_err(|refusal| refusal.to_string()));
-    let user = cgroup::folder_of_user();
-    let (chosen, used) = (shell::of_user(), shell::usable(shell::of_user()));
-    let answer = ShellQuestion::new(used.clone(), paths).ask(&paths.home, env::vars_os());
+    let folder = cgroup::folder_of_user();
+    let chosen = shell::of_user();
+    let shell = shell::usable(chosen.clone());
+    let answer = ShellQuestion::new(shell.clone(), paths).ask(&paths.home, env::vars_os());
     vec![
         groups(Path::new("/sys/fs/cgroup")),
         systemd(version.as_deref().map_err(Clone::clone)),
-        sleep(version.as_deref().ok(), &user),
-        memory(&user),
-        login_shell(&chosen, &used, answer.problem),
+        sleep(version.as_deref().ok(), &folder),
+        memory(&folder),
+        login_shell(&chosen, &shell, answer.problem),
     ]
 }
 
@@ -81,10 +82,16 @@ fn sleep(version: Option<&str>, user: &Path) -> Check {
 fn memory(user: &Path) -> Check {
     let (verdict, note) = if user.join("memory.reclaim").exists() {
         (Verdict::Good, "Linux can move the memory of a sleeping project to swap.")
-    } else {
+    } else if user.join("memory.current").exists() {
         (
             Verdict::Limited,
             "A sleeping project keeps its memory, because Linux is older than 5.19. Everything else works.",
+        )
+    } else {
+        (
+            Verdict::Limited,
+            "Linux does not count memory per project here, so Kennel can't show it, and a sleeping project \
+             keeps it. Everything else works.",
         )
     };
     Check { what: "Give memory back", verdict, note: note.to_owned() }
@@ -136,7 +143,11 @@ mod tests {
         assert_eq!(sleep(Some("245.4-4ubuntu3"), nothing.path()).verdict, Verdict::Limited);
         assert_eq!(sleep(Some("255"), nothing.path()).verdict, Verdict::Limited);
         assert_eq!(sleep(None, nothing.path()).verdict, Verdict::Limited);
-        assert_eq!(memory(nothing.path()).verdict, Verdict::Limited);
+        let uncounted = memory(nothing.path());
+        fs::write(nothing.path().join("memory.current"), "1\n").unwrap();
+        let old = memory(nothing.path());
+        assert_eq!((uncounted.verdict, old.verdict), (Verdict::Limited, Verdict::Limited));
+        assert!(!uncounted.note.contains("5.19") && old.note.contains("5.19"), "{uncounted:?} {old:?}");
     }
 
     #[test]

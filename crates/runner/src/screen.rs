@@ -24,12 +24,11 @@ pub fn shown(line: &str) -> String {
             '\x1b' => escape(&mut rest, &mut cells, &mut column),
             _ if character.is_control() => {}
             _ => {
-                match cells.get_mut(column) {
-                    Some(cell) => *cell = character,
-                    None => {
-                        cells.resize(column, ' ');
-                        cells.push(character);
-                    }
+                if let Some(cell) = cells.get_mut(column) {
+                    *cell = character;
+                } else {
+                    cells.resize(column, ' ');
+                    cells.push(character);
                 }
                 column += 1;
             }

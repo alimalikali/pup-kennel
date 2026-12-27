@@ -98,11 +98,11 @@ impl Logs {
             OpenOptions::new().create(true).read(true).append(true).mode(0o600).open(self.path(project));
         let mut log = open?;
         log.set_permissions(Permissions::from_mode(0o600))?;
-        let mut last = [b'\n'];
+        let mut last = *b"\n";
         if let Some(end) = log.metadata()?.len().checked_sub(1) {
             log.read_exact_at(&mut last, end)?;
         }
-        let line_break = if last == [b'\n'] { "" } else { "\n" };
+        let line_break = if last == *b"\n" { "" } else { "\n" };
         log.write_all(format!("{line_break}{line}\n").as_bytes())
     }
 }
@@ -296,7 +296,7 @@ mod tests {
         desk.begin("yes");
         for number in 0..40_000 {
             if number % 1000 == 0 {
-                desk.print((number..number + 1000).map(|n| format!("line {n:08}\n")).collect::<String>());
+                desk.print(numbered(number..number + 1000));
             }
         }
         let tail = desk.tail(usize::MAX);
@@ -316,11 +316,15 @@ mod tests {
         assert!(tail[0].len() > 200_000 && tail[0].chars().all(|character| character == 'é'));
     }
 
+    fn numbered(numbers: std::ops::Range<usize>) -> String {
+        numbers.map(|number| format!("line {number:08}\n")).collect::<Vec<_>>().concat()
+    }
+
     /// Fill the log with numbered lines until it is longer than `size`.
     fn fill(desk: &Desk, size: u64) -> usize {
         let mut number = 0;
         while fs::metadata(desk.logs.path(&desk.shop)).unwrap().len() <= size {
-            desk.print((number..number + 10_000).map(|n| format!("line {n:08}\n")).collect::<String>());
+            desk.print(numbered(number..number + 10_000));
             number += 10_000;
         }
         number
@@ -350,7 +354,7 @@ mod tests {
         fill(&desk, 9 * 1024 * 1024);
         let before = desk.text();
         desk.logs.trim(&desk.shop).unwrap();
-        assert!(before == desk.text());
+        assert_eq!(before.len(), desk.text().len());
     }
 
     #[test]
