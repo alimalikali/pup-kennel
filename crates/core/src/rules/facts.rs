@@ -4,8 +4,16 @@ use std::{
     time::Duration,
 };
 
+use super::{
+    groups::{groups, owners},
+    headline::first_sentence,
+    holders::port_rows,
+    look::Look,
+    projects::views,
+    strays::Strays,
+};
 use crate::{
-    Exit, Overview, Port, Project, Unit,
+    Exit, Overview, Port, Project, Snapshot, Unit,
     traits::{Folders, Probe},
 };
 
@@ -37,6 +45,15 @@ pub struct Facts<'a> {
 pub const LEFT_RUNNING_AFTER: Duration = Duration::from_secs(120);
 
 /// Put the facts together into one picture.
-pub fn assemble(_facts: &Facts<'_>) -> Overview {
-    todo!("rules")
+pub fn assemble(facts: &Facts<'_>) -> Overview {
+    let look = Look::new(facts);
+    let strays = Strays::find(&look);
+    let owners = owners(&look, &strays);
+    let ports = port_rows(&look, &strays, &owners);
+    let groups = groups(&look, &strays, &owners);
+    let projects = views(&look, &strays.list, &ports);
+    let Snapshot { taken_at, machine, .. } = facts.probe.snapshot();
+    let strays = strays.list;
+    let headline = first_sentence(machine, &groups, &strays);
+    Overview { taken_at: *taken_at, headline, machine: machine.clone(), projects, strays, ports, groups }
 }
