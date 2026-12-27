@@ -13,11 +13,12 @@ use crate::{Draft, Project, words};
 /// `others` are the projects that must have another name. `kept` is the folder that the project has
 /// already: it may be gone, so that people can still rename such a project.
 pub(super) fn check<'a>(
-    draft: &Draft,
+    draft: Draft,
     mut others: impl Iterator<Item = &'a Project>,
     kept: Option<&Path>,
 ) -> Result<Draft, DraftProblem> {
-    let name = words::one_line(&draft.name);
+    let Draft { name, dir, command, port, auto_sleep_minutes } = draft;
+    let name = words::one_line(&name);
     if name.is_empty() {
         return Err(DraftProblem::NoName);
     }
@@ -29,7 +30,7 @@ pub(super) fn check<'a>(
         return Err(DraftProblem::NameTaken(other.name.clone()));
     }
 
-    let command = draft.command.trim();
+    let command = command.trim();
     if command.is_empty() {
         return Err(DraftProblem::NoCommand);
     }
@@ -43,17 +44,11 @@ pub(super) fn check<'a>(
         return Err(DraftProblem::Detached(option.to_owned()));
     }
 
-    let dir = tidy_folder(&draft.dir);
+    let dir = tidy_folder(&dir);
     if !dir.is_absolute() || !(dir.is_dir() || kept == Some(&dir)) {
         return Err(DraftProblem::NoFolder(dir));
     }
-    Ok(Draft {
-        name,
-        dir,
-        command: command.to_owned(),
-        port: draft.port,
-        auto_sleep_minutes: draft.auto_sleep_minutes,
-    })
+    Ok(Draft { name, dir, command: command.to_owned(), port, auto_sleep_minutes })
 }
 
 /// The folder without `~` at the start and without a slash at the end.

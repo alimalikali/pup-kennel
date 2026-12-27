@@ -158,7 +158,7 @@ impl ProjectStore {
     /// Save a new project. Its id comes from the name, with a number behind it if it is taken.
     pub fn add(&self, draft: Draft) -> Result<Project, StoreError> {
         self.change(|saved| {
-            let draft = draft::check(&draft, saved.projects.iter(), None)?;
+            let draft = draft::check(draft, saved.projects.iter(), None)?;
             let wanted = ProjectId::from_name(&draft.name);
             let mut id = wanted.clone();
             let mut number = 1;
@@ -177,7 +177,7 @@ impl ProjectStore {
         self.change(|saved| {
             let place = saved.place_of(id)?;
             let old = saved.projects.remove(place);
-            let draft = draft::check(&draft, saved.projects.iter(), Some(&old.dir))?;
+            let draft = draft::check(draft, saved.projects.iter(), Some(&old.dir))?;
             let project = with_id(old.id, draft);
             saved.projects.insert(place, project.clone());
             Ok(project)
