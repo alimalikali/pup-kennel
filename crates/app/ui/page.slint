@@ -138,7 +138,9 @@ component PortCell inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 10px;
+        // So little that "A system program" that is open to the network fits at the window's own width. Most lines
+        // end long before.
+        padding-right: 4px;
         Text {
             width: 53px;
             text: root.item.port;
@@ -180,7 +182,7 @@ export component Ports inherits Rectangle {
     in property <int> columns: 3;
     callback pressed(port: string);
 
-    property <length> gap: 16px;
+    property <length> gap: 10px;
     // The cells reach into the margin, so that the numbers line up with everything above them.
     property <length> cell: (root.width + 20px - (columns - 1) * gap) / columns;
 
