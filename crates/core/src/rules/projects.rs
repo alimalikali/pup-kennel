@@ -1,10 +1,11 @@
 use std::time::Duration;
 
 use super::{
+    holders::is_for_container,
     look::Look,
     ports::{is_for_visitors, main_first},
 };
-use crate::{Port, PortRow, Project, ProjectState, ProjectView, Stray, Unit};
+use crate::{Listener, Port, PortRow, Project, ProjectState, ProjectView, Stray, Unit};
 
 /// A project without a saved port counts as awake after this time. Until then it may still end with an
 /// error.
@@ -32,16 +33,17 @@ fn running(look: &Look<'_>, project: &Project, unit: &Unit) -> ProjectView {
     let listeners = look.listeners().iter();
     let mut ports: Vec<Port> =
         listeners.filter(|listener| is_own(listener)).map(|listener| listener.port).collect();
-    let by_containers = project.port.filter(|&port| {
-        project.uses_containers() && look.listeners().iter().any(|listener| listener.port == port)
-    });
+    let in_containers = is_in_containers(project, unit, look.listeners());
+    let by_containers = project
+        .port
+        .filter(|&port| in_containers && look.listeners().iter().any(|listener| listener.port == port));
     ports.extend(by_containers);
     main_first(&mut ports, project.port, &project.command);
     let taken_at = look.facts.probe.snapshot().taken_at;
     let places = unit.pids.iter().filter_map(|&pid| look.tree.place(pid));
     let since = places.map(|place| look.at(place).started_at).min().unwrap_or(taken_at);
     let is_settled = taken_at.duration_since(since).unwrap_or_default() >= SETTLED_AFTER;
-    let is_open = if project.uses_containers() && project.port.is_some() {
+    let is_open = if in_containers && project.port.is_some() {
         by_containers.is_some()
     } else {
         ports.iter().any(|&port| is_for_visitors(port, project.port))
@@ -62,6 +64,18 @@ fn running(look: &Look<'_>, project: &Project, unit: &Unit) -> ProjectView {
         swapped: unit.swapped,
         port_taken_by: None,
     }
+}
+
+/// Whether the servers of a running project are in containers, which run outside its unit.
+///
+/// A script can start containers without a word of it in the command. Then Docker holds the saved port, and
+/// the project opens none itself.
+pub fn is_in_containers(project: &Project, unit: &Unit, listeners: &[Listener]) -> bool {
+    let is_docker = |listener: &Listener| Some(listener.port) == project.port && is_for_container(listener);
+    let is_own = |listener: &Listener| {
+        listener.cgroup_id == unit.cgroup_id && is_for_visitors(listener.port, project.port)
+    };
+    project.uses_containers() || (listeners.iter().any(is_docker) && !listeners.iter().any(is_own))
 }
 
 fn elsewhere(project: &Project, stray: &Stray) -> ProjectView {

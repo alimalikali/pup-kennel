@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     Draft, Overview, Project, ProjectId, ProjectState, Snapshot, Stray, Unit,
+    rules::is_in_containers,
     store::{ProjectStore, StoreError},
     traits::{Clock, Probe, Stop, Supervisor, SupervisorError, Terminator},
 };
@@ -141,14 +142,14 @@ impl Kennel {
     pub fn sleep(&self, id: &ProjectId) -> Result<(), StopError> {
         let project = self.project(id)?;
         let cant_sleep = |why| Err(StopError::CantSleep { name: project.name.clone(), why });
-        if self.unit(id)?.is_none() {
+        let Some(unit) = self.unit(id)? else {
             return if self.runs_elsewhere(id)? {
                 cant_sleep("Kennel did not start it. Restart it first")
             } else {
                 Err(StopError::NotRunning(project.name))
             };
-        }
-        if !project.can_sleep() {
+        };
+        if self.listeners(|open| is_in_containers(&project, &unit, open))? {
             return cant_sleep("its containers run outside the project");
         }
         self.supervisor.sleep(id).map_err(|problem| self.or_not_running(id, problem))

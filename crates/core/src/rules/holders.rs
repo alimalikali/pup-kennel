@@ -59,7 +59,6 @@ fn system_holder(listener: &Listener, uid: u32) -> Holder {
         kind: HolderKind::System { stop_command },
     };
     let path = listener.cgroup.as_deref().unwrap_or_default();
-    let last = path.rsplit('/').next().unwrap_or_default();
     if let Some(container) = container(path) {
         return system("Docker", Some(format!("docker stop {container}")));
     }
@@ -72,8 +71,7 @@ fn system_holder(listener: &Listener, uid: u32) -> Holder {
         };
         return system(name, None);
     }
-    if let Some(unit) = last.strip_suffix(".service").filter(|_| path.starts_with("/system.slice/")) {
-        let base = unit.strip_prefix("snap.").unwrap_or(unit).split(['@', '.']).next().unwrap_or(unit);
+    if let Some((unit, base)) = service(path) {
         let name = names::service(base).map_or_else(|| words::one_line(unit), str::to_owned);
         let stop = if name == "Docker" {
             Some(format!("docker stop $(docker ps -q --filter publish={port})"))
@@ -90,6 +88,19 @@ fn system_holder(listener: &Listener, uid: u32) -> Holder {
         _ => "A system program",
     };
     system(name, Some(format!("sudo fuser -k {port}/tcp")))
+}
+
+/// Whether Docker holds a port for one of its containers.
+pub fn is_for_container(listener: &Listener) -> bool {
+    let path = listener.cgroup.as_deref().unwrap_or_default();
+    container(path).is_some() || service(path).is_some_and(|(_, base)| names::service(base) == Some("Docker"))
+}
+
+/// The service of the system that a cgroup belongs to: its unit without the ending, and its short name.
+fn service(path: &str) -> Option<(&str, &str)> {
+    let unit = path.strip_prefix("/system.slice/")?.rsplit('/').next()?.strip_suffix(".service")?;
+    let base = unit.strip_prefix("snap.").unwrap_or(unit).split(['@', '.']).next()?;
+    Some((unit, base))
 }
 
 /// The short number of the container that a process runs in.

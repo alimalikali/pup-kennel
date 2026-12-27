@@ -74,7 +74,7 @@ Stopping the whole cgroup matters: killing only the process on the port left 4 o
 | --- | --- |
 | Off | no unit, and nothing runs in its folder |
 | Starting | the unit runs, but nothing listens yet |
-| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. The port of a debugger (9229 to 9240) does not count. For containers: its saved port is open, whoever holds it |
+| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. The port of a debugger (9229 to 9240) does not count. For containers: its saved port is open, whoever holds it. A script can start containers without a word of it in the command, so Docker's hold on the saved port counts too, unless the project opens a port itself |
 | Asleep | the unit's cgroup is frozen |
 | Elsewhere | no unit, but a dev server runs in its folder with its port or its command |
 | Failed | the last run ended with an error |
@@ -104,8 +104,8 @@ others work for a moment now and then while nobody uses them. Automatic sleep is
 on a port: nobody could visit another one, so nothing would wake it. While visitors can't be counted, every
 project stays awake.
 
-Projects that start containers can't sleep, because the containers run outside the unit. Neither can a project
-that Kennel did not start, until it is restarted with Kennel.
+Projects that start containers can't sleep, also when a script starts them, because the containers run outside the
+unit. Neither can a project that Kennel did not start, until it is restarted with Kennel.
 
 ## Ports
 

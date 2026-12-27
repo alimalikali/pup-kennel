@@ -18,6 +18,7 @@ mod tree;
 pub use facts::{Facts, assemble};
 pub use headline::sentences;
 pub(crate) use ports::is_for_visitors;
+pub(crate) use projects::is_in_containers;
 pub use tree::with_descendants;
 
 #[cfg(test)]

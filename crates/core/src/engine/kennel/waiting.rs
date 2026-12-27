@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{Kennel, Ready, StartError};
 use crate::{
-    ExitReason, Port, Project, ProjectId,
+    ExitReason, Listener, Port, Project, ProjectId,
     rules::is_for_visitors,
     traits::{ProbeError, SupervisorError},
 };
@@ -98,8 +98,13 @@ impl Kennel {
     }
 
     fn is_open(&self, port: Port) -> Result<bool, ProbeError> {
+        self.listeners(|open| open.iter().any(|listener| listener.port == port))
+    }
+
+    /// Look at the open ports alone.
+    pub(super) fn listeners<T>(&self, read: impl FnOnce(&[Listener]) -> T) -> Result<T, ProbeError> {
         let mut eyes = self.eyes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         eyes.refresh(self.clock.now())?;
-        Ok(eyes.probe.snapshot().listeners.iter().any(|listener| listener.port == port))
+        Ok(read(&eyes.probe.snapshot().listeners))
     }
 }

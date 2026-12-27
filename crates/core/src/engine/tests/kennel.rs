@@ -450,12 +450,16 @@ mod sleeping {
 
     #[test]
     fn is_not_for_containers() {
-        let laptop = Laptop::new();
-        let kennel = laptop.kennel(&[laptop.project("Shop", "docker compose up", 8080)]);
-        start(&kennel, "shop").unwrap();
-        let problem = kennel.sleep(&id("shop")).unwrap_err().to_string();
-        assert_eq!(problem, "\"Shop\" can't sleep, because its containers run outside the project");
-        assert_eq!(laptop.changes(), ["start shop"]);
+        for command in ["docker compose up", "npm run dev"] {
+            let laptop = Laptop::new();
+            laptop.linux.state().silent = true;
+            let kennel = laptop.kennel(&[laptop.project("Shop", command, 8080)]);
+            start(&kennel, "shop").unwrap();
+            laptop.linux.listen_as_service(8080, 0, "/system.slice/docker.service");
+            let problem = kennel.sleep(&id("shop")).unwrap_err().to_string();
+            assert_eq!(problem, "\"Shop\" can't sleep, because its containers run outside the project");
+            assert_eq!(laptop.changes(), ["start shop"], "{command}");
+        }
     }
 
     #[test]

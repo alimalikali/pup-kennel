@@ -92,6 +92,23 @@ fn containers_are_awake_when_their_port_is_open_whoever_holds_it() {
 }
 
 #[test]
+fn a_script_that_starts_containers_is_awake_when_docker_opens_its_port() {
+    let shop = project("Shop", "npm run dev", 8080);
+    for (holder, state, ports) in [
+        ("/system.slice/docker.service", ProjectState::Awake, vec![8080]),
+        ("/system.slice/postgresql.service", ProjectState::Starting, vec![]),
+    ] {
+        let linux = running(&shop, 60);
+        linux.listen_as_service(8080, 0, holder);
+        let view = view(&linux, &shop);
+        assert_eq!((view.state, numbers(&view.ports)), (state, ports), "{holder}");
+    }
+    let linux = running(&shop, 60);
+    linux.listen_as_service(8080, 0, "/system.slice/docker.service").listen(5000, 8081);
+    assert_eq!(numbers(&view(&linux, &shop).ports), [8081], "its own server took the next port");
+}
+
+#[test]
 fn a_project_that_does_not_run_says_why_and_who_has_its_port() {
     let ledgerly = project("Ledgerly", "npm run dev", 3000);
     let missing = project("Missing", "npm start", None);
