@@ -22,6 +22,9 @@ kennel-probe.workspace = true
 kennel-runner.workspace = true
 slint.workspace = true
 
+[dev-dependencies]
+kennel-core = { workspace = true, features = ["testing"] }
+
 [build-dependencies]
 slint-build.workspace = true
 

@@ -1,18 +1,22 @@
-import { Theme, Tone } from "theme.slint";
+import { Metal } from "data.slint";
+import { Theme } from "theme.slint";
+
+// What pressing a button means.
+export enum Weight { plain, go, wake, end }
 
 export component PushButton inherits Rectangle {
     in property <string> text;
-    in property <Tone> tone: Tone.plain;
+    in property <Weight> weight;
     in property <bool> enabled: true;
     callback clicked;
 
-    property <color> face: tone == Tone.awake ? Theme.meadow
-        : tone == Tone.asleep ? Theme.dusk
-        : tone == Tone.stray ? Theme.coral
+    property <color> face: weight == Weight.go ? Theme.meadow
+        : weight == Weight.wake ? Theme.dusk
+        : weight == Weight.end ? Theme.coral
         : Theme.board;
-    property <color> ink: tone == Tone.awake ? Theme.meadow-ink
-        : tone == Tone.asleep ? Theme.dusk-ink
-        : tone == Tone.stray ? Theme.coral-ink
+    property <color> ink: weight == Weight.go ? Theme.meadow-ink
+        : weight == Weight.wake ? Theme.dusk-ink
+        : weight == Weight.end ? Theme.coral-ink
         : Theme.chalk;
 
     height: 34px;
@@ -46,17 +50,18 @@ export component PushButton inherits Rectangle {
 
 // The dog tag with a port on it.
 export component Tag inherits Rectangle {
-    in property <string> text;
-    in property <Tone> tone;
+    in property <string> port;
+    in property <Metal> metal;
 
-    property <bool> filled: tone == Tone.project || tone == Tone.stray;
-    property <color> metal: tone == Tone.project ? Theme.brass
-        : tone == Tone.stray ? Theme.coral
-        : tone == Tone.asleep ? Theme.dusk
+    property <bool> filled: metal == Metal.project || metal == Metal.stray;
+    property <color> face: metal == Metal.project || metal == Metal.starting ? Theme.brass
+        : metal == Metal.stray ? Theme.coral
+        : metal == Metal.asleep ? Theme.dusk
         : Theme.edge;
-    property <color> ink: tone == Tone.project ? Theme.brass-ink
-        : tone == Tone.stray ? Theme.coral-ink
-        : tone == Tone.asleep ? Theme.dusk
+    property <color> ink: metal == Metal.project ? Theme.brass-ink
+        : metal == Metal.stray ? Theme.coral-ink
+        : metal == Metal.asleep ? Theme.dusk
+        : metal == Metal.starting ? Theme.brass
         : Theme.mist;
 
     width: 78px;
@@ -65,24 +70,25 @@ export component Tag inherits Rectangle {
     border-bottom-left-radius: 9px;
     border-top-right-radius: 16px;
     border-bottom-right-radius: 16px;
-    background: filled ? metal : transparent;
+    background: filled ? face : transparent;
     border-width: filled ? 0px : 2px;
-    border-color: metal;
+    border-color: face;
 
+    // The hole for the ring.
     Rectangle {
         x: 8px;
         y: 11.5px;
         width: 9px;
         height: 9px;
         border-radius: 4.5px;
-        background: root.filled ? Theme.field : root.metal;
+        background: root.filled ? Theme.field : root.face;
     }
 
     Text {
         x: 15px;
         width: 63px;
         height: parent.height;
-        text: root.text;
+        text: root.port;
         color: root.ink;
         font-family: Theme.tag-font;
         font-size: 20px;

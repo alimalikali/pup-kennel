@@ -1,27 +1,10 @@
-import { Theme, Tone } from "theme.slint";
-import { PushButton, Tag } from "parts.slint";
+import { Entry, Tone } from "data.slint";
+import { PushButton, Tag, Weight } from "parts.slint";
+import { Theme } from "theme.slint";
 
-export struct ProjectRow {
-    id: string,
-    tag: string,
-    tag-tone: Tone,
-    name: string,
-    lead: string,
-    lead-tone: Tone,
-    rest: string,
-    memory: string,
-    processor: string,
-    can-start: bool,
-    can-open: bool,
-    can-sleep: bool,
-    can-wake: bool,
-    can-stop: bool,
-    can-edit: bool,
-    busy: bool,
-}
-
-export component ProjectLine inherits Rectangle {
-    in property <ProjectRow> project;
+// A project or a dev server.
+export component EntryLine inherits Rectangle {
+    in property <Entry> entry;
 
     height: 57px;
 
@@ -40,7 +23,7 @@ export component ProjectLine inherits Rectangle {
             alignment: center;
             HorizontalLayout {
                 alignment: start;
-                Tag { text: root.project.tag; tone: root.project.tag-tone; }
+                Tag { port: root.entry.port; metal: root.entry.metal; }
             }
         }
 
@@ -48,7 +31,7 @@ export component ProjectLine inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             Text {
-                text: root.project.name;
+                text: root.entry.name;
                 color: Theme.chalk;
                 font-size: 18px;
                 font-weight: 500;
@@ -56,16 +39,16 @@ export component ProjectLine inherits Rectangle {
             }
             HorizontalLayout {
                 Text {
-                    text: root.project.lead;
-                    color: root.project.lead-tone == Tone.awake ? Theme.meadow
-                        : root.project.lead-tone == Tone.asleep ? Theme.dusk
-                        : root.project.lead-tone == Tone.warning ? Theme.coral
+                    text: root.entry.lead;
+                    color: root.entry.tone == Tone.awake ? Theme.meadow
+                        : root.entry.tone == Tone.asleep ? Theme.dusk
+                        : root.entry.tone == Tone.warning ? Theme.coral
                         : Theme.mist;
                     font-size: 15px;
                     horizontal-stretch: 0;
                 }
                 Text {
-                    text: root.project.rest;
+                    text: root.entry.rest;
                     color: Theme.mist;
                     font-size: 15px;
                     overflow: elide;
@@ -77,7 +60,7 @@ export component ProjectLine inherits Rectangle {
         HorizontalLayout {
             width: 190px;
             Text {
-                text: root.project.memory;
+                text: root.entry.memory;
                 color: Theme.chalk;
                 font-size: 15.5px;
                 font-weight: 500;
@@ -85,7 +68,7 @@ export component ProjectLine inherits Rectangle {
                 horizontal-stretch: 0;
             }
             Text {
-                text: root.project.processor;
+                text: root.entry.memory == "" ? "" : ", " + root.entry.processor;
                 color: Theme.mist;
                 font-size: 15.5px;
                 vertical-alignment: center;
@@ -99,12 +82,13 @@ export component ProjectLine inherits Rectangle {
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                if root.project.can-start: PushButton { text: "Start"; tone: Tone.awake; }
-                if root.project.can-wake: PushButton { text: "Wake"; tone: Tone.asleep; }
-                if root.project.can-open: PushButton { text: "Open"; }
-                if root.project.can-sleep: PushButton { text: "Sleep"; }
-                if root.project.can-edit: PushButton { text: "Edit"; }
-                if root.project.can-stop: PushButton { text: "Stop"; }
+                if root.entry.can-start: PushButton { text: "Start"; weight: Weight.go; enabled: !root.entry.busy; }
+                if root.entry.can-wake: PushButton { text: "Wake"; weight: Weight.wake; enabled: !root.entry.busy; }
+                if root.entry.can-open: PushButton { text: "Open"; enabled: !root.entry.busy; }
+                if root.entry.can-sleep: PushButton { text: "Sleep"; enabled: !root.entry.busy; }
+                if root.entry.can-edit: PushButton { text: "Edit"; enabled: !root.entry.busy; }
+                if root.entry.can-save: PushButton { text: "Save as project"; enabled: !root.entry.busy; }
+                if root.entry.can-stop: PushButton { text: "Stop"; enabled: !root.entry.busy; }
             }
         }
     }

@@ -1,12 +1,13 @@
-import { Theme, Tone } from "theme.slint";
-import { PushButton } from "parts.slint";
-import { ProjectLine, ProjectRow } from "rows.slint";
+import { Action, Entry, MemoryPart, Metal, PortItem, Reading, Share, Tone } from "data.slint";
+import { EntryLine } from "rows.slint";
+import { Theme } from "theme.slint";
 
-export { Tone, ProjectRow }
+export { Action, Entry, MemoryPart, Metal, PortItem, Reading, Share, Tone }
 
 export component AppWindow inherits Window {
     in property <string> headline;
-    in property <[ProjectRow]> projects;
+    in property <[Entry]> projects;
+    in property <[Entry]> left-running;
 
     title: "Pup Kennel";
     background: Theme.field;
@@ -26,6 +27,7 @@ export component AppWindow inherits Window {
             font-weight: 500;
             wrap: word-wrap;
         }
-        for project in root.projects: ProjectLine { project: project; }
+        for entry in root.projects: EntryLine { entry: entry; }
+        for entry in root.left-running: EntryLine { entry: entry; }
     }
 }

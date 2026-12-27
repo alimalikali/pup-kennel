@@ -3,6 +3,7 @@
 #![allow(dead_code)] // Only while the parts are put together.
 
 mod messages;
+mod present;
 
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 mod ui {
