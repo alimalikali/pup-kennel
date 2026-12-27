@@ -140,7 +140,7 @@ fn read_unit(project: ProjectId, folder: &OwnedFd, buffer: &mut Vec<u8>) -> Resu
     let frozen = number(c"cgroup.freeze", &[])? == 1;
     let cgroup_id = fstat(folder)?.st_ino;
     // The processes come last: if the folder is still there now, it was there for every number above.
-    let pids = read_pids(&folder, buffer)?;
+    let pids = read_pids(folder, buffer)?;
     Ok((!pids.is_empty()).then_some(Unit { project, cgroup_id, frozen, pids, memory, swapped, cpu_usec }))
 }
 

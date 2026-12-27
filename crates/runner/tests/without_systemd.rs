@@ -1,5 +1,7 @@
 //! What the supervisor says when systemd is not there, as in a container or a broken session.
 
+#![allow(clippy::unwrap_used, reason = "these are tests")]
+
 use std::{
     io::Read,
     os::unix::net::UnixListener,

@@ -508,7 +508,8 @@ fn is_fast(desk: &Desk) {
     check(took.as_micros() < limit, format!("reading {} projects takes {took:?}", ids.len()));
     // Two files that every machine has, to compare a slow machine with a real one.
     let own = fs::read_to_string("/proc/self/cgroup").unwrap();
-    let own = Path::new("/sys/fs/cgroup").join(own.trim_end().trim_start_matches("0::/"));
+    let own = own.lines().find_map(|line| line.strip_prefix("0::/")).unwrap();
+    let own = Path::new("/sys/fs/cgroup").join(own);
     for file in [Path::new("/proc/self/stat"), &own.join("memory.stat"), &own.join("cgroup.events")] {
         println!("       reading {} takes {:?}", file.display(), middle(|| drop(fs::read(file))));
     }
