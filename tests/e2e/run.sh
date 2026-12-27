@@ -112,6 +112,8 @@ outside "$(folder leftover)" python3 "$server" "$leftover" helpers
 begin=$(now)
 
 ## Saving and starting
+# Ubuntu and Linux Mint set up a home folder like this.
+echo '[ -z "$BASH_VERSION" ] || . ~/.bashrc' >"$HOME/.profile"
 echo 'case $- in *i*) export E2E_WORD=bashrc ;; esac' >"$HOME/.bashrc"
 web=$(free_port)
 k list
