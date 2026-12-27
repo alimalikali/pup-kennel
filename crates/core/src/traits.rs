@@ -180,7 +180,7 @@ pub trait VisitSensor: Send {
     /// Start to look after a sleeping project, given its cgroup number.
     ///
     /// It remembers the connections that are open now. A browser may send its next request over one
-    /// of them, and that never shows up as a new visitor.
+    /// of them, and that never shows up as a new visitor. A request that waits there already counts too.
     fn attend(&mut self, project: &ProjectId, cgroup_id: u64) -> Result<(), ProbeError>;
 
     /// Stop looking after a project.
