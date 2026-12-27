@@ -1,5 +1,14 @@
 //! Guess how to run a project from the files in its folder.
 
+mod files;
+mod name;
+mod root;
+#[cfg(test)]
+mod tests;
+
+pub use name::project_name;
+pub use root::project_root;
+
 use std::path::Path;
 
 use crate::{Draft, Port};
@@ -17,18 +26,6 @@ pub struct Suggestion {
 ///
 /// It reads a few small files and never runs anything.
 pub fn suggest(_dir: &Path) -> Suggestion {
-    todo!("detect")
-}
-
-/// The project folder that `dir` belongs to: the nearest folder at or above it that looks like the
-/// root of a project, but never `home` itself or anything above it. `None` when there is none.
-pub fn project_root(_dir: &Path, _home: &Path) -> Option<std::path::PathBuf> {
-    todo!("detect")
-}
-
-/// A name for the project in this folder: the one in `package.json`, `Cargo.toml` or
-/// `pyproject.toml`, or else the folder's own name.
-pub fn project_name(_dir: &Path) -> String {
     todo!("detect")
 }
 
