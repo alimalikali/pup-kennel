@@ -120,7 +120,7 @@ pub enum Stop {
 pub enum SupervisorError {
     /// systemd's user manager does not answer.
     #[error(
-        "systemd is not running for this user, so projects can't be started. Run `kennel doctor` for details"
+        "systemd is not running for this user, so Kennel can't start or stop projects. Run `kennel doctor` for details"
     )]
     Unavailable(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// The project is running already.

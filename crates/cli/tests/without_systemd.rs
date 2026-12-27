@@ -181,8 +181,10 @@ fn works_without_systemd_as_far_as_that_goes() {
     assert_eq!(desk.kennel(&["wake", "--all"]).out, "Nothing sleeps.\n");
     desk.kennel(&["add"]);
     let start = desk.kennel(&["start", "shop"]);
-    assert_eq!(start.code, Some(5), "{}", start.err);
-    assert!(start.err.starts_with("systemd is not running for this user"), "{}", start.err);
+    // A stop that needs systemd says the same.
+    let said = "systemd is not running for this user, so Kennel can't start or stop projects. \
+                Run `kennel doctor` for details\n";
+    assert_eq!((start.code, start.err.as_str()), (Some(5), said));
     let doctor = desk.kennel(&["doctor"]);
     assert_eq!(
         (doctor.code, doctor.err.as_str()),
