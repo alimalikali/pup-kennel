@@ -65,7 +65,7 @@ fn detail(view: &ProjectView, home: &Path, now: SystemTime) -> String {
             Some(time) => format!("for {time}, {command}"),
             None => command,
         },
-        ProjectState::Asleep => match view.ports.first().copied().or(project.port) {
+        ProjectState::Asleep => match view.ports.first() {
             Some(port) => format!("wakes when you open localhost:{port}"),
             None => command,
         },

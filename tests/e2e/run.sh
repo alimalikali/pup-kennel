@@ -166,7 +166,10 @@ k watch
 check "a second watcher leaves at once" '[ $code = 0 ] && [ $ms -lt 4000 ]'
 k wake e2e-web
 check "it wakes by hand" '[[ $code = 0 && $(state e2e-web) = awake ]]'
+k edit e2e-web --port none
 k sleep e2e-web
+check "it says which page wakes it, also without a saved port" '[[ $code = 0 && $out = *"opens http://localhost:$web" ]]'
+k edit e2e-web --port "$web"
 k wake --all
 check "everybody wakes" '[[ $code = 0 && $out = "e2e-web is awake" && $(state e2e-web) = awake ]]'
 k wake --all

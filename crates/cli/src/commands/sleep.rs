@@ -12,7 +12,7 @@ use kennel_core::{
     words::one_line,
 };
 
-use super::find;
+use super::{find, show::look_at};
 use crate::{
     exit::{Exit, Failure},
     output::page::Page,
@@ -28,7 +28,10 @@ pub fn sleep(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failure>
     let project = find(&kennel, typed)?;
     kennel.sleep(&project.id)?;
     let name = one_line(&project.name);
-    page.line(match project.port {
+    // It may listen on another port than the saved one. It sleeps already, so nothing is wrong when the look
+    // fails.
+    let view = look_at(parts, &project.id).unwrap_or_default();
+    page.line(match view.as_ref().and_then(|view| view.ports.first()) {
         Some(port) => format!("{name} is asleep. It wakes when somebody opens http://localhost:{port}"),
         None => format!("{name} is asleep. To wake it, run: kennel wake {}", project.id),
     });

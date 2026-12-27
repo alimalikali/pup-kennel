@@ -2,7 +2,7 @@
 
 use std::{thread, time::Duration};
 
-use kennel_core::Overview;
+use kennel_core::{Overview, ProjectId, ProjectView};
 use serde::Serialize;
 
 use crate::{
@@ -39,6 +39,12 @@ pub fn look(parts: &Parts, need: Need) -> Result<Overview, Failure> {
     // A second look also learns how projects ended.
     thread::sleep(BETWEEN_LOOKS);
     Ok(monitor.look()?)
+}
+
+/// Look at one project. `None` when it is not saved any more.
+pub fn look_at(parts: &Parts, project: &ProjectId) -> Result<Option<ProjectView>, Failure> {
+    let mut projects = look(parts, Need::WhatRuns)?.projects.into_iter();
+    Ok(projects.find(|view| view.project.id == *project))
 }
 
 /// `kennel` alone.

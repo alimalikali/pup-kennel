@@ -163,6 +163,17 @@ PayrollX server  off     port 8080          npm start
     }
 
     #[test]
+    fn a_sleeper_that_listens_on_no_port_is_not_said_to_wake_on_a_visit() {
+        let mut overview = demo_overview();
+        overview.projects.truncate(1);
+        overview.projects[0].state = ProjectState::Asleep;
+        overview.projects[0].ports.clear();
+        let mut page = Page::default();
+        list(&overview, Path::new(HOME), &mut page);
+        assert_eq!(page.text(), "Ledgerly  asleep  port 3000  470 MB  npm run dev\n");
+    }
+
+    #[test]
     fn shows_every_port() {
         let text = page(Look::default(), ports);
         assert_eq!(
