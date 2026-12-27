@@ -442,8 +442,19 @@ mod sleeping {
         let kennel = laptop.kennel(&[laptop.project("Shop", "docker compose up", 8080)]);
         start(&kennel, "shop").unwrap();
         let problem = kennel.sleep(&id("shop")).unwrap_err().to_string();
-        assert!(problem.ends_with("containers run outside the project, so it can't sleep"), "{problem}");
+        assert_eq!(problem, "\"Shop\" can't sleep, because its containers run outside the project");
         assert_eq!(laptop.changes(), ["start shop"]);
+    }
+
+    #[test]
+    fn is_not_for_a_project_that_runs_in_a_terminal() {
+        let laptop = Laptop::new();
+        laptop.dev_server(700, "ledgerly", 3000);
+        let kennel = laptop.kennel(&[laptop.project("Ledgerly", "npm run dev", 3000)]);
+        let problem = kennel.sleep(&id("ledgerly")).unwrap_err().to_string();
+        assert_eq!(problem, "\"Ledgerly\" can't sleep, because Kennel did not start it. Restart it first");
+        kennel.wake(&id("ledgerly")).expect("it is awake");
+        assert_eq!(laptop.changes(), [""; 0]);
     }
 }
 
