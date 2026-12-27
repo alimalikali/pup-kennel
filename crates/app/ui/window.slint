@@ -97,7 +97,8 @@ export component AppWindow inherits Window {
     preferred-width: root.own-width;
     preferred-height: root.own-height;
     min-width: 720px;
-    min-height: 480px;
+    // Fits above the panel on full HD at twice the size.
+    min-height: 450px;
 
     changed page-width => { root.resized(); }
 
