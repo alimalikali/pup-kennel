@@ -173,7 +173,7 @@ impl Pretend {
                 self.show_log();
             }
             Request::SetSettings(settings) => (self.emit)(Event::Settings(settings)),
-            Request::OpenPage(_) | Request::OpenFolder(_) => {}
+            Request::OpenPage(_) | Request::OpenFolder(_) | Request::OpenLog(_) => {}
         }
     }
 
