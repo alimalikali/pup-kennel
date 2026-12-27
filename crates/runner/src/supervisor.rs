@@ -9,7 +9,7 @@ use std::{
 };
 
 use kennel_core::{
-    Exit, ExitReason, Project, ProjectId, Unit,
+    Exit, ExitReason, ProcessKey, Project, ProjectId, Unit,
     paths::Paths,
     traits::{Stop, Supervisor, SupervisorError},
 };
@@ -22,7 +22,9 @@ use crate::{
     containers,
     environment::ShellQuestion,
     log::Logs,
-    memory, names, shell, terminator, unit,
+    memory, names, shell,
+    stat::Stat,
+    terminator, unit,
 };
 
 /// Longer than the longest time that systemd gives a project before it forces it, see [`unit`].
@@ -345,6 +347,14 @@ impl Supervisor for SystemdSupervisor {
 
     fn trim_log(&self, project: &ProjectId) -> Result<(), SupervisorError> {
         self.logs.trim(project).map_err(self.log_error(project))
+    }
+
+    fn spare(&self, project: &ProjectId, programs: &[ProcessKey]) -> Result<(), SupervisorError> {
+        let is_there = |key: &&ProcessKey| Stat::read(key.pid).is_some_and(|stat| stat.key == **key);
+        let pids: Vec<u32> = programs.iter().filter(is_there).map(|key| key.pid).collect();
+        let Some(first) = pids.first() else { return Ok(()) };
+        let moved = self.bus()?.start(&names::guests(*first), &unit::guests(&pids));
+        moved.map_err(|refusal| explain(refusal, "spare the browser of", project))
     }
 
     fn forget(&self, project: &ProjectId) -> Result<(), SupervisorError> {

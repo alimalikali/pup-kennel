@@ -4,6 +4,7 @@ mod app_names;
 mod commands;
 mod facts;
 mod groups;
+mod guests;
 mod headline;
 mod holders;
 mod look;
@@ -16,6 +17,7 @@ mod sums;
 mod tree;
 
 pub use facts::{Facts, assemble};
+pub(crate) use guests::guests;
 pub use headline::sentences;
 pub(crate) use ports::is_for_visitors;
 pub(crate) use projects::is_in_containers;

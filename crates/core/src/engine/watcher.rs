@@ -9,6 +9,7 @@ use std::{
 use super::{idle::IdleTimes, saved::SavedProjects};
 use crate::{
     Port, Project, ProjectId, Unit,
+    rules::guests,
     store::ProjectStore,
     traits::{Clock, Probe, ProbeError, Supervisor, SupervisorError, VisitSensor},
 };
@@ -270,7 +271,9 @@ impl Watcher {
             if !free.contains(&unit.cgroup_id) {
                 self.idle.restart(&unit.project, now);
             } else if self.idle.time(&unit.project, now) >= *limit {
-                unit.frozen = self.supervisor.sleep(&unit.project).is_ok();
+                let guests = guests(&*self.probe, unit);
+                let is_alone = guests.is_empty() || self.supervisor.spare(&unit.project, &guests).is_ok();
+                unit.frozen = is_alone && self.supervisor.sleep(&unit.project).is_ok();
                 // Whoever wakes it, even in the next moment, gets the whole time again. And when it can't
                 // sleep, whatever is in the way will not be gone soon.
                 self.idle.restart(&unit.project, now);

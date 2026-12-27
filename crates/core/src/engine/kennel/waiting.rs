@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use super::{Kennel, Ready, StartError};
 use crate::{
-    ExitReason, Listener, Port, Project, ProjectId,
+    ExitReason, Port, Project, ProjectId,
     rules::is_for_visitors,
-    traits::{ProbeError, SupervisorError},
+    traits::{Probe, ProbeError, SupervisorError},
 };
 
 /// Many dev servers take the next free port when theirs is taken. Some open a port for something else
@@ -98,13 +98,13 @@ impl Kennel {
     }
 
     fn is_open(&self, port: Port) -> Result<bool, ProbeError> {
-        self.listeners(|open| open.iter().any(|listener| listener.port == port))
+        self.probe(|probe| probe.snapshot().listeners.iter().any(|listener| listener.port == port))
     }
 
-    /// Look at the open ports alone.
-    pub(super) fn listeners<T>(&self, read: impl FnOnce(&[Listener]) -> T) -> Result<T, ProbeError> {
+    /// Look at the processes and ports alone.
+    pub(super) fn probe<T>(&self, read: impl FnOnce(&dyn Probe) -> T) -> Result<T, ProbeError> {
         let mut eyes = self.eyes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         eyes.refresh(self.clock.now())?;
-        Ok(read(&eyes.probe.snapshot().listeners))
+        Ok(read(&*eyes.probe))
     }
 }

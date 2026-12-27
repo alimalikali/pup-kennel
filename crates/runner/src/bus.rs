@@ -330,7 +330,7 @@ impl Jobs {
         let Ok((_, job, unit, result)) = body.deserialize::<(u32, ObjectPath<'_>, &str, &str)>() else {
             return;
         };
-        if unit != names::WATCHER && names::project_of(unit).is_none() {
+        if !names::is_from_kennel(unit) {
             return;
         }
         let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);

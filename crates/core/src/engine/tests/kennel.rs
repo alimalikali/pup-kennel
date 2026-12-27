@@ -335,6 +335,22 @@ mod stopping {
     }
 
     #[test]
+    fn leaves_the_browser_that_the_project_opened() {
+        let laptop = Laptop::new();
+        let kennel = laptop.kennel(&[laptop.project("Ledgerly", "npm run dev", 3000)]);
+        for (pid, how) in [(700, Stop::Gently), (701, Stop::Now)] {
+            start(&kennel, "ledgerly").unwrap();
+            open_firefox(&laptop.linux, "ledgerly", pid);
+            kennel.stop(&id("ledgerly"), how).unwrap();
+            assert!(laptop.lives(pid), "{how:?}");
+        }
+        start(&kennel, "ledgerly").unwrap();
+        open_firefox(&laptop.linux, "ledgerly", 702);
+        laptop.linux.state().failing.insert("spare ledgerly [702]".into(), 1);
+        kennel.stop(&id("ledgerly"), Stop::Gently).expect("the project has to end");
+    }
+
+    #[test]
     fn a_project_that_runs_in_a_terminal() {
         let laptop = Laptop::new();
         let kennel = laptop.kennel(&[laptop.project("Ledgerly", "npm run dev", 3000)]);
@@ -460,6 +476,21 @@ mod sleeping {
             assert_eq!(problem, "\"Shop\" can't sleep, because its containers run outside the project");
             assert_eq!(laptop.changes(), ["start shop"], "{command}");
         }
+    }
+
+    #[test]
+    fn leaves_the_browser_awake_that_the_project_opened() {
+        let laptop = Laptop::new();
+        let kennel = laptop.kennel(&[laptop.project("Ledgerly", "npm run dev", 3000)]);
+        start(&kennel, "ledgerly").unwrap();
+        open_firefox(&laptop.linux, "ledgerly", 700);
+        kennel.sleep(&id("ledgerly")).unwrap();
+        assert_eq!(laptop.changes(), ["start ledgerly", "spare ledgerly [700]", "sleep ledgerly"]);
+
+        open_firefox(&laptop.linux, "ledgerly", 701);
+        laptop.linux.state().failing.insert("spare ledgerly [701]".into(), 1);
+        kennel.sleep(&id("ledgerly")).expect_err("nobody could use the browser");
+        assert_eq!(laptop.changes().last().unwrap(), "spare ledgerly [701]");
     }
 
     #[test]

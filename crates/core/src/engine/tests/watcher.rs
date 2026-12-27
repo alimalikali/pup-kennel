@@ -9,7 +9,7 @@ use std::{
 
 use tempfile::TempDir;
 
-use super::{drowsy, save, unit};
+use super::{drowsy, open_firefox, save, unit};
 use crate::{
     Project,
     engine::{WatchError, Watcher, WatcherTiming},
@@ -253,6 +253,18 @@ fn keeps_a_project_awake_while_nobody_could_wake_it_or_visitors_can_not_be_count
     fail(&night.linux, "visitors", 24);
     night.expect(2 * MINUTE, "portfolio", false).expect(3 * MINUTE + 6_000, "portfolio", true);
     night.expect(9 * MINUTE, "ledgerly", false).stop_at(10 * MINUTE).watch().unwrap();
+}
+
+#[test]
+fn leaves_the_browser_awake_that_a_project_opened() {
+    let night = Night::with(&[drowsy(ledgerly(), 1)]);
+    open_firefox(&night.linux, "ledgerly", 700);
+    fail(&night.linux, "spare ledgerly [700]", 1);
+    night.expect(2 * MINUTE - 6_000, "ledgerly", false).stop_at(3 * MINUTE);
+    night.watch().unwrap();
+    let calls = night.linux.calls();
+    let first = calls.iter().filter(|call| !call.starts_with("trim")).take(3).collect::<Vec<_>>();
+    assert_eq!(first, ["spare ledgerly [700]", "spare ledgerly [700]", "sleep ledgerly"]);
 }
 
 #[test]

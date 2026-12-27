@@ -73,6 +73,10 @@ Containers run outside the unit and go on when the program that started them is 
 `docker compose` in the unit gets SIGTERM before all others and has up to 35 seconds to stop its containers, also
 at a forced stop. Docker needs 10 seconds for each container that does not answer.
 
+A browser or an editor that the project opened must go on, as it would after a stop in a terminal. Many tools open
+the page themselves, and when no browser runs yet, a whole Firefox starts inside the unit. Before a project sleeps
+or ends, Kennel moves such programs into a unit of their own. Browsers for tests stay and end with the project.
+
 **States.**
 
 | State | When |

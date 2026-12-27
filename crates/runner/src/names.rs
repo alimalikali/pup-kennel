@@ -22,6 +22,19 @@ pub fn project_of(unit: &str) -> Option<ProjectId> {
     unit.strip_prefix("kennel-")?.strip_suffix(".service")?.parse().ok()
 }
 
+/// What the units start with that hold programs which a project opened and which go on without it.
+const GUESTS: &str = "app-pupkennel-guest-";
+
+/// The unit for such programs. `pid` is the first of them.
+pub fn guests(pid: u32) -> String {
+    format!("{GUESTS}{pid}.scope")
+}
+
+/// Whether a unit is one that Kennel starts.
+pub fn is_from_kennel(unit: &str) -> bool {
+    unit == WATCHER || unit.starts_with(GUESTS) || project_of(unit).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +44,14 @@ mod tests {
         let id: ProjectId = "ledgerly-api".parse().unwrap();
         assert_eq!(unit_of(&id), "kennel-ledgerly-api.service");
         assert_eq!(project_of("kennel-ledgerly-api.service"), Some(id));
+    }
+
+    #[test]
+    fn knows_the_units_that_kennel_starts() {
+        let project = unit_of(&"shop".parse().unwrap());
+        assert!([WATCHER, &project, &guests(700)].iter().all(|unit| is_from_kennel(unit)));
+        assert!(!is_from_kennel("app-firefox-700.scope"));
+        assert_eq!(project_of(&guests(700)), None);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     Draft, Overview, Project, ProjectId, ProjectState, Snapshot, Stray, Unit,
-    rules::is_in_containers,
+    rules::{guests, is_in_containers},
     store::{ProjectStore, StoreError},
     traits::{Clock, Probe, Stop, Supervisor, SupervisorError, Terminator},
 };
@@ -149,8 +149,14 @@ impl Kennel {
                 Err(StopError::NotRunning(project.name))
             };
         };
-        if self.listeners(|open| is_in_containers(&project, &unit, open))? {
+        let (in_containers, guests) = self.probe(|probe| {
+            (is_in_containers(&project, &unit, &probe.snapshot().listeners), guests(probe, &unit))
+        })?;
+        if in_containers {
             return cant_sleep("its containers run outside the project");
+        }
+        if !guests.is_empty() {
+            self.supervisor.spare(id, &guests)?;
         }
         self.supervisor.sleep(id).map_err(|problem| self.or_not_running(id, problem))
     }
@@ -236,6 +242,13 @@ impl Kennel {
 
     /// Stop a project that Kennel runs. It may end by itself in the same moment, which is just as good.
     fn stop_unit(&self, id: &ProjectId, how: Stop) -> Result<(), SupervisorError> {
+        if let Some(unit) = self.unit(id)?
+            && let Ok(guests) = self.probe(|probe| guests(probe, &unit))
+            && !guests.is_empty()
+        {
+            // When this fails, the browser ends with the project, because the project has to end.
+            let _ = self.supervisor.spare(id, &guests);
+        }
         match self.supervisor.stop(id, how) {
             Err(SupervisorError::NotRunning(_)) => Ok(()),
             stopped => stopped,
