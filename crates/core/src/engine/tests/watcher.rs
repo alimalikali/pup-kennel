@@ -237,6 +237,18 @@ fn keeps_a_project_awake_while_it_works() {
 }
 
 #[test]
+fn keeps_a_project_awake_that_works_every_half_minute_after_a_long_rest() {
+    let night = Night::with(&[drowsy(ledgerly(), 10)]);
+    for burst in 10..=16 {
+        night.at(burst * 30_000 - 500, |linux| {
+            unit(linux, "ledgerly", |unit| unit.cpu_usec += 1_000_000);
+        });
+    }
+    night.expect(18 * MINUTE - 6_000, "ledgerly", false).expect(18 * MINUTE + 6_000, "ledgerly", true);
+    night.stop_at(19 * MINUTE).watch().unwrap();
+}
+
+#[test]
 fn counts_anew_when_a_project_was_started_again() {
     let night = Night::with(&[drowsy(ledgerly(), 10)]);
     // So fast that no look finds it stopped.
@@ -259,6 +271,18 @@ fn puts_a_project_to_sleep_that_only_works_for_a_moment_now_and_then() {
         night.at(burst * 15_000 + 500, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 85_000));
     }
     night.expect(10 * MINUTE + 6_000, "ledgerly", true).stop_at(11 * MINUTE).watch().unwrap();
+}
+
+#[test]
+fn does_not_add_the_work_of_a_start_to_what_a_project_does_later() {
+    let night = Night::with(&[drowsy(ledgerly(), 1)]);
+    // The start alone is not enough to keep it awake for a minute, and neither is the rest.
+    night.at(1_500, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 1_150_000));
+    for second in 2..70 {
+        night.at(second * 1000 + 500, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 2_000));
+    }
+    night.expect(MINUTE + 1_000, "ledgerly", false).expect(MINUTE + 7_000, "ledgerly", true);
+    night.stop_at(2 * MINUTE).watch().unwrap();
 }
 
 #[test]

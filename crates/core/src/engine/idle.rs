@@ -2,12 +2,11 @@ use std::{collections::HashMap, mem, time::Duration};
 
 use crate::{ProjectId, Unit};
 
-/// Even a dev server that nobody uses works for a moment now and then, so a single second says nothing
-/// about it.
-const WINDOW: Duration = Duration::from_secs(60);
-/// A project that uses less processor time than this in a [`WINDOW`], 2% of one core, does nothing worth
-/// staying awake for.
-const BUSY: Duration = Duration::from_millis(1200);
+/// One fiftieth of a core, 2%. A project that uses less does nothing worth staying awake for.
+const SHARE: u32 = 50;
+/// Even a dev server that nobody uses works for a moment now and then. So it may save up its share and use
+/// it at once, but not more than what comes together in a minute.
+const SAVINGS: Duration = Duration::from_millis(1200);
 
 /// Since when projects have been doing nothing.
 #[derive(Debug, Default)]
@@ -20,13 +19,26 @@ struct Idle {
     since: Duration,
     /// Tells one run of a project from the next.
     cgroup_id: u64,
-    /// When the current window began, and how much processor time the project had used until then.
-    window: (Duration, u64),
+    /// When the last look was, and how much processor time the project had used until then.
+    seen: (Duration, u64),
+    /// How much processor time it may use now without being busy. It begins with nothing, so work counts
+    /// when it happens and never later.
+    saved_up: Duration,
 }
 
 impl Idle {
     fn begin(unit: &Unit, now: Duration) -> Self {
-        Self { since: now, cgroup_id: unit.cgroup_id, window: (now, unit.cpu_usec) }
+        Self { since: now, cgroup_id: unit.cgroup_id, seen: (now, unit.cpu_usec), saved_up: Duration::ZERO }
+    }
+
+    fn look(self, unit: &Unit, now: Duration) -> Self {
+        let (before, used_before) = self.seen;
+        let used = Duration::from_micros(unit.cpu_usec.saturating_sub(used_before));
+        let saved_up = (self.saved_up + now.saturating_sub(before) / SHARE).min(SAVINGS);
+        match saved_up.checked_sub(used).filter(|left| !left.is_zero()) {
+            Some(left) => Self { seen: (now, unit.cpu_usec), saved_up: left, ..self },
+            None => Self::begin(unit, now),
+        }
     }
 }
 
@@ -38,13 +50,7 @@ impl IdleTimes {
         self.projects = units
             .map(|unit| {
                 let known = before.remove(&unit.project).filter(|idle| idle.cgroup_id == unit.cgroup_id);
-                let mut idle = known.unwrap_or_else(|| Idle::begin(unit, now));
-                let (began, used_before) = idle.window;
-                if Duration::from_micros(unit.cpu_usec.saturating_sub(used_before)) >= BUSY {
-                    idle = Idle::begin(unit, now);
-                } else if now.saturating_sub(began) >= WINDOW {
-                    idle.window = (now, unit.cpu_usec);
-                }
+                let idle = known.map_or_else(|| Idle::begin(unit, now), |idle| idle.look(unit, now));
                 (unit.project.clone(), idle)
             })
             .collect();
