@@ -107,6 +107,9 @@ pub enum Event {
     Looked(Box<Overview>),
     /// The laptop could not be read. The last picture stays.
     LookFailed(String),
+    /// The file of the saved projects has a mistake, and the text says where. `None` when it is repaired.
+    /// Until then, pictures show the projects from before.
+    Mistake(Option<String>),
     /// A task started. Its row shows that it is busy.
     Began(Task),
     /// A task ended. A fresh [`Event::Looked`] always comes right before it.

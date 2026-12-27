@@ -27,6 +27,8 @@ enum About {
     Task(Task),
     /// Reading the laptop.
     Look,
+    /// The file of the saved projects.
+    File,
     Other,
 }
 
@@ -62,7 +64,7 @@ impl Notices {
             About::Task(other) => {
                 other != task && (other.project().is_none() || other.project() != task.project())
             }
-            About::Look | About::Other => true,
+            About::Look | About::File | About::Other => true,
         });
     }
 
@@ -94,14 +96,19 @@ impl Notices {
 
     /// The laptop could be read again, or not.
     pub fn looked(&mut self, problem: Option<&str>) {
-        self.failures.retain(|failure| failure.about != About::Look);
+        self.lasts(About::Look, problem);
+    }
+
+    /// The file of the saved projects has a mistake, or no longer.
+    pub fn mistaken(&mut self, mistake: Option<&str>) {
+        self.lasts(About::File, mistake);
+    }
+
+    /// Something doesn't work until it goes away by itself.
+    fn lasts(&mut self, about: About, problem: Option<&str>) {
+        self.failures.retain(|failure| failure.about != about);
         if let Some(problem) = problem {
-            let failure = Failure {
-                about: About::Look,
-                message: one_line(problem),
-                output: String::new(),
-                offer: None,
-            };
+            let failure = Failure { about, message: one_line(problem), output: String::new(), offer: None };
             self.failures.push(failure);
         }
     }

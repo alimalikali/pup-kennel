@@ -16,7 +16,7 @@ use kennel_core::{
     store::{Fingerprint, Settings},
 };
 
-use super::lock;
+use super::{lock, shorten};
 use crate::{
     messages::{Event, Outcome, Pace},
     window::Emit,
@@ -42,12 +42,15 @@ pub enum News {
 pub struct Looker {
     kennel: Arc<Kennel>,
     monitor: Monitor,
+    home: PathBuf,
     strays: Arc<Mutex<Vec<Stray>>>,
     emit: Emit,
     pace: Pace,
     looked_at: Instant,
     /// Why the last look failed. It is told only once.
     problem: Option<String>,
+    /// The mistake in the projects file. It is told only once, too.
+    mistake: Option<String>,
     settings: Settings,
     settings_seen: Option<Fingerprint>,
     followed: Option<Followed>,
@@ -63,15 +66,23 @@ struct Followed {
 }
 
 impl Looker {
-    pub fn new(kennel: Arc<Kennel>, monitor: Monitor, strays: Arc<Mutex<Vec<Stray>>>, emit: Emit) -> Self {
+    pub fn new(
+        kennel: Arc<Kennel>,
+        monitor: Monitor,
+        home: PathBuf,
+        strays: Arc<Mutex<Vec<Stray>>>,
+        emit: Emit,
+    ) -> Self {
         Self {
             kennel,
             monitor,
+            home,
             strays,
             emit,
             pace: Pace::Watching,
             looked_at: Instant::now(),
             problem: None,
+            mistake: None,
             settings: Settings::default(),
             settings_seen: None,
             followed: None,
@@ -117,7 +128,7 @@ impl Looker {
             }
             News::SetSettings(settings) => {
                 if let Err(problem) = self.kennel.store().set_settings(settings) {
-                    (self.emit)(Event::Problem(problem.to_string()));
+                    (self.emit)(Event::Problem(shorten(&problem.to_string(), &self.home)));
                 }
                 self.read_settings();
                 // Also when nothing was saved, so that the switch goes back.
@@ -163,11 +174,16 @@ impl Looker {
     }
 
     fn look(&mut self) {
-        match self.monitor.look() {
-            Ok(overview) => {
+        match self.monitor.look_past_mistakes() {
+            Ok((overview, mistake)) => {
                 self.problem = None;
                 (*lock(&self.strays)).clone_from(&overview.strays);
                 (self.emit)(Event::Looked(Box::new(overview)));
+                let mistake = mistake.map(|mistake| shorten(&mistake.to_string(), &self.home));
+                if self.mistake != mistake {
+                    self.mistake.clone_from(&mistake);
+                    (self.emit)(Event::Mistake(mistake));
+                }
             }
             Err(problem) => {
                 let problem = Some(problem.to_string());
@@ -183,7 +199,7 @@ impl Looker {
 
     /// Somebody may change them in an editor, too. Costs one `stat` when nothing changed.
     fn read_settings(&mut self) {
-        // Mistakes in the file are told by the look.
+        // A mistake in the file is told by the look.
         if let Ok(Some(saved)) = self.kennel.store().load_if_changed(&mut self.settings_seen) {
             self.settings = saved.settings;
         }

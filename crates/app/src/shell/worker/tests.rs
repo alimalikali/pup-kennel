@@ -455,6 +455,23 @@ fn a_problem_is_told_once() {
 }
 
 #[test]
+fn a_mistake_in_the_projects_file_hides_nothing() {
+    let laptop = Laptop::new();
+    let window = laptop.window();
+    fs::write(laptop.store().path(), "version = 1\n[[project]\n").unwrap();
+    let Event::Mistake(Some(mistake)) = window.news() else { panic!("nobody hears of it") };
+    assert!(mistake.starts_with("~/projects.toml has a mistake in it"), "{mistake}");
+    let events = window.during(Duration::from_millis(1500));
+    assert!(
+        looks(&events) == events.len() && !events.is_empty(),
+        "told once, and it still looks: {events:?}"
+    );
+
+    fs::write(laptop.store().path(), "version = 1\n").unwrap();
+    assert_eq!(window.news(), Event::Mistake(None));
+}
+
+#[test]
 fn the_output_of_a_project_is_followed() {
     let laptop = Laptop::new();
     let shop = laptop.save("Shop", 3000);

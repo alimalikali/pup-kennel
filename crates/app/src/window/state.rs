@@ -37,6 +37,8 @@ pub struct View {
     pub mood: ui::Mood,
     pub readings: Vec<Reading>,
     pub projects: Vec<Entry>,
+    /// Nothing is saved yet, so the window says how to begin.
+    pub no_projects: bool,
     pub opened: Opened,
     pub left_running: Vec<Entry>,
     pub stop_all: String,
@@ -65,6 +67,8 @@ pub struct State {
     /// Room for the memory bar.
     pub width: f32,
     overview: Option<Overview>,
+    /// The file of the saved projects can't be read now.
+    has_mistake: bool,
     history: History,
     /// Tasks that were asked for and have not ended.
     running: Vec<Task>,
@@ -109,6 +113,10 @@ impl State {
                 }
             }
             Event::LookFailed(problem) => self.notices.looked(Some(&problem)),
+            Event::Mistake(mistake) => {
+                self.notices.mistaken(mistake.as_deref());
+                self.has_mistake = mistake.is_some();
+            }
             Event::Began(task) => {
                 if !self.running.contains(&task) {
                     self.running.push(task);
@@ -441,6 +449,7 @@ impl State {
             },
             readings: readings(&overview.machine, &self.history),
             projects: entries::projects(overview, &self.running, &self.home),
+            no_projects: overview.projects.is_empty() && !self.has_mistake,
             opened: self
                 .open
                 .as_ref()
@@ -680,6 +689,18 @@ mod tests {
         state.add_folder();
         assert!(state.view().about && state.view().form.open);
         assert_eq!(state.view().headline, "Looking at your laptop…");
+    }
+
+    #[test]
+    fn a_mistake_in_the_projects_file_is_told_until_it_is_repaired() {
+        let mut state = state();
+        state.hear(Event::Mistake(Some("line 3".into())));
+        state.hear(Event::Looked(Box::new(Overview { projects: Vec::new(), ..demo_overview() })));
+        assert_eq!(state.view().trouble.message, "line 3");
+        assert!(!state.view().no_projects, "nobody knows");
+        state.hear(Event::Mistake(None));
+        assert_eq!(state.view().trouble.message, "");
+        assert!(state.view().no_projects);
     }
 
     #[test]

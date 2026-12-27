@@ -9,7 +9,7 @@ mod tests;
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -50,7 +50,8 @@ fn start(
     let (requests, inbox) = mpsc::channel();
     let (news, for_looker) = mpsc::channel();
     let strays = Arc::default();
-    let looker = Looker::new(Arc::clone(&kennel), monitor, Arc::clone(&strays), Arc::clone(&emit));
+    let looker =
+        Looker::new(Arc::clone(&kennel), monitor, home.clone(), Arc::clone(&strays), Arc::clone(&emit));
     let worker = Arc::new(Worker {
         kennel,
         home,
@@ -133,7 +134,7 @@ impl Worker {
 
     fn opened(&self, result: &Result<(), LaunchError>) {
         if let Err(problem) = result {
-            (self.emit)(Event::Problem(self.shorten(&problem.to_string())));
+            (self.emit)(Event::Problem(shorten(&problem.to_string(), &self.home)));
         }
     }
 
@@ -166,7 +167,7 @@ impl Worker {
             let strays = lock(&self.strays).clone();
             let mut outcome = outcome::of(&self.kennel, &strays, &task);
             if let Outcome::Failed { message, .. } = &mut outcome {
-                *message = self.shorten(message);
+                *message = shorten(message, &self.home);
             }
             // Out of the line before its end is told, so that it can be asked for again right after.
             next = self.next_after(&task);
@@ -186,11 +187,11 @@ impl Worker {
         }
         next
     }
+}
 
-    /// Write the home folder as `~`, as everywhere in the window.
-    fn shorten(&self, text: &str) -> String {
-        text.replace(&format!("{}/", self.home.display()), "~/")
-    }
+/// Write the home folder as `~`, as everywhere in the window.
+fn shorten(text: &str, home: &Path) -> String {
+    text.replace(&format!("{}/", home.display()), "~/")
 }
 
 fn on_a_thread(work: impl FnOnce() + Send + 'static) -> Result<(), String> {

@@ -178,7 +178,7 @@ impl Screen {
         self.app.set_about(view.about);
         self.draw_panel(view.panel_icon);
         self.lists.readings.show(readings, |reading| reading.name.clone());
-        self.app.set_no_projects(projects.is_empty() && self.has_looked());
+        self.app.set_no_projects(view.no_projects);
         self.lists.projects.show(projects, |entry| entry.key.clone());
         self.draw_opened(opened);
         self.lists.left_running.show(left_running, |entry| entry.key.clone());
