@@ -72,6 +72,8 @@ pub struct State {
     history: History,
     /// Tasks that were asked for and have not ended.
     running: Vec<Task>,
+    /// Starts that still waited for their project when somebody stopped it. Their end is no news.
+    overtaken: Vec<Task>,
     settings: Settings,
     search: SearchBox,
     form: Option<Form>,
@@ -194,6 +196,10 @@ impl State {
     }
 
     fn ended(&mut self, task: &Task, outcome: &Outcome) {
+        if let Some(place) = self.overtaken.iter().position(|other| other == task) {
+            self.overtaken.remove(place);
+            return;
+        }
         if let Some(place) = self.running.iter().position(|other| other == task) {
             self.running.remove(place);
         }
@@ -394,6 +400,10 @@ impl State {
             return Vec::new();
         }
         self.notices.began(&task);
+        if let Task::Stop { id, .. } | Task::Restart(id) = &task {
+            let is_start = |other: &mut Task| matches!(other, Task::Start { id: started, .. } | Task::Restart(started) if started == id);
+            self.overtaken.extend(self.running.extract_if(.., is_start));
+        }
         self.running.push(task.clone());
         vec![Effect::Ask(Request::Do(task))]
     }
@@ -519,6 +529,25 @@ mod tests {
         assert!(state.view().projects[0].busy);
         state.hear(Event::Ended(task, Outcome::Done(None)));
         assert!(!state.view().projects[0].busy);
+    }
+
+    #[test]
+    fn a_start_that_is_stopped_is_over_and_no_failure() {
+        let mut state = state();
+        let start = Task::Start { id: id("payrollx-server"), take_port: false };
+        state.act_on_project("payrollx-server", Action::Start);
+        state.hear(Event::Began(start.clone()));
+        let mut overview = demo_overview();
+        overview.projects[2].state = kennel_core::ProjectState::Starting;
+        state.hear(Event::Looked(Box::new(overview)));
+        let stop = Task::Stop { id: id("payrollx-server"), how: Stop::Gently };
+        assert_eq!(state.act_on_project("payrollx-server", Action::Stop), ask(stop.clone()));
+        assert_eq!(state.view().projects[2].lead, "Stopping…");
+        let message = "It stopped right after the start".into();
+        state.hear(Event::Ended(start, Outcome::Failed { message, last_lines: Vec::new(), offer: None }));
+        assert_eq!(state.view().trouble.message, "");
+        state.hear(Event::Ended(stop, Outcome::Done(None)));
+        assert!(!state.view().projects[2].busy);
     }
 
     #[test]

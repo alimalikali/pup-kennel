@@ -21,6 +21,7 @@ use std::{
 use kennel_core::{
     Stray, detect,
     engine::{Kennel, Monitor},
+    traits::Stop,
 };
 
 use self::{
@@ -76,7 +77,7 @@ struct Worker {
     news: Sender<News>,
     /// The dev servers outside Kennel at the last look.
     strays: Arc<Mutex<Vec<Stray>>>,
-    /// Tasks that wait for each other stand in one line. The first one of each line runs.
+    /// Tasks that wait for each other stand in one line. The first one of each line is being done.
     lines: Mutex<Vec<VecDeque<Task>>>,
     /// The folder dialog is open.
     is_picking: AtomicBool,
@@ -154,25 +155,47 @@ impl Worker {
         let (worker, first) = (Arc::clone(self), task.clone());
         if let Err(message) = on_a_thread(move || worker.work_off(first)) {
             self.next_after(&task);
-            let failed = Outcome::Failed { message, last_lines: Vec::new(), offer: None };
-            self.tell(News::Ended(Box::new(Event::Ended(task, failed))));
+            self.end(task, Outcome::Failed { message, last_lines: Vec::new(), offer: None });
         }
     }
 
     /// Do a task, and then the ones that were asked for meanwhile.
-    fn work_off(&self, first: Task) {
+    fn work_off(self: &Arc<Self>, first: Task) {
         let mut next = Some(first);
         while let Some(task) = next {
             (self.emit)(Event::Began(task.clone()));
             let strays = lock(&self.strays).clone();
-            let mut outcome = outcome::of(&self.kennel, &strays, &task);
-            if let Outcome::Failed { message, .. } = &mut outcome {
-                *message = shorten(message, &self.home);
-            }
+            let outcome = outcome::of(&self.kennel, &strays, &task);
             // Out of the line before its end is told, so that it can be asked for again right after.
             next = self.next_after(&task);
-            self.tell(News::Ended(Box::new(Event::Ended(task, outcome))));
+            match outcome {
+                Some(outcome) => self.end(task, outcome),
+                None => self.wait_for_start(task),
+            }
         }
+    }
+
+    /// Wait until a project is there, beside its line. The next task may be the one that stops it.
+    fn wait_for_start(self: &Arc<Self>, task: Task) {
+        let (worker, start) = (Arc::clone(self), task.clone());
+        let wait = move || {
+            if let Some(id) = start.project() {
+                let outcome = outcome::of_start(&worker.kennel, id);
+                worker.end(start, outcome);
+            }
+        };
+        if on_a_thread(wait).is_err() {
+            // It runs, and the next looks show how it goes on.
+            self.end(task, Outcome::Done(None));
+        }
+    }
+
+    /// Tell how a task ended.
+    fn end(&self, task: Task, mut outcome: Outcome) {
+        if let Outcome::Failed { message, .. } = &mut outcome {
+            *message = shorten(message, &self.home);
+        }
+        self.tell(News::Ended(Box::new(Event::Ended(task, outcome))));
     }
 
     /// Take a task that ended out of its line. Returns the one behind it.
@@ -199,11 +222,15 @@ fn on_a_thread(work: impl FnOnce() + Send + 'static) -> Result<(), String> {
     thread.map(drop).map_err(|error| format!("Your laptop can't start this now: {error}"))
 }
 
-/// Whether two tasks have to wait for each other, because they are about the same project, or are the same.
-fn excludes(one: &Task, other: &Task) -> bool {
-    match (one.project(), other.project()) {
-        (Some(one), Some(other)) => one == other,
-        _ => one == other,
+/// Whether a task has to wait for the one before it, because they are about the same project, or are the same.
+fn excludes(first: &Task, next: &Task) -> bool {
+    match (first, next) {
+        // A project that doesn't want to stop is the reason for force.
+        (Task::Stop { how: Stop::Gently, .. }, Task::Stop { how: Stop::Now, .. }) => false,
+        _ => match (first.project(), next.project()) {
+            (Some(first), Some(next)) => first == next,
+            _ => first == next,
+        },
     }
 }
 

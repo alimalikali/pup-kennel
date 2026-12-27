@@ -13,7 +13,7 @@ use kennel_core::{
     Draft, Exit, ExitReason, Port, ProjectId, ProjectState,
     store::{ProjectStore, Settings},
     testing::{FakeClock, FakeLinux, UID, port},
-    traits::{Stop, SystemClock},
+    traits::{Stop, Supervisor, SystemClock},
 };
 use tempfile::TempDir;
 
@@ -401,22 +401,56 @@ fn a_slow_task_holds_up_neither_looks_nor_others() {
 #[test]
 fn tasks_for_one_project_wait_for_each_other() {
     let laptop = Laptop::new();
-    laptop.linux.state().silent = true;
-    let job = laptop.save("Job", None);
+    let web = laptop.save("Web", 3000);
+    laptop.linux.state().stubborn.push(web.clone());
     let window = laptop.window();
+    window.does(&start_of(&web));
     window.ask(Request::Pace(Pace::Paused));
-    let (start, stop) = (start_of(&job), Task::Stop { id: job.clone(), how: Stop::Gently });
-    for task in [&start, &stop, &start, &stop] {
+    let (start, stop) = (start_of(&web), Task::Stop { id: web.clone(), how: Stop::Gently });
+    for task in [&stop, &start, &stop, &start] {
         window.ask(Request::Do(task.clone()));
     }
-    let mut events = Vec::new();
-    while events.iter().filter(|event| matches!(event, Event::Ended(..))).count() < 2 {
-        events.push(window.news());
-    }
-    let place = |wanted: &Event| events.iter().position(|event| event == wanted).unwrap();
-    assert!(place(&Event::Began(start.clone())) < place(&Event::Began(stop.clone())));
+    assert_eq!(window.news(), Event::Began(stop.clone()));
+    assert_eq!(window.during(Duration::from_millis(100)), [], "the start waits for the stop");
+    laptop.linux.stop(&web, Stop::Now).unwrap();
+    let news: Vec<_> = (0..3).map(|_| window.news()).collect();
+    assert!(news.contains(&Event::Ended(stop, Outcome::Done(None))));
+    assert!(news.contains(&Event::Began(start)));
     assert_eq!(window.during(Duration::from_millis(100)), [], "each was asked for twice and done once");
-    assert_eq!(laptop.linux.calls().iter().filter(|call| *call != "failures").count(), 2);
+    laptop.linux.state().calls.retain(|call| call != "failures");
+    assert_eq!(laptop.linux.calls(), ["start web", "stop web", "stop web now", "start web"]);
+}
+
+#[test]
+fn a_project_that_does_not_come_up_can_be_stopped() {
+    let laptop = Laptop::new();
+    laptop.linux.state().silent = true;
+    let slow = laptop.save("Slow", 3000);
+    let window = laptop.window();
+    window.ask(Request::Do(start_of(&slow)));
+    while !matches!(window.next(), Event::Looked(view) if view.projects[0].state == ProjectState::Starting) {}
+    window.ask(Request::Pace(Pace::Paused));
+    let asked = Instant::now();
+    assert_eq!(window.does(&Task::Stop { id: slow, how: Stop::Gently }), Outcome::Done(None));
+    assert!(asked.elapsed() < Duration::from_secs(5), "it waited for the start");
+}
+
+#[test]
+fn force_does_not_wait_for_a_gentle_stop() {
+    let laptop = Laptop::new();
+    let web = laptop.save("Web", 3000);
+    laptop.linux.state().stubborn.push(web.clone());
+    let window = laptop.window();
+    window.does(&start_of(&web));
+    window.ask(Request::Pace(Pace::Paused));
+    let stop = |how| Task::Stop { id: web.clone(), how };
+    window.ask(Request::Do(stop(Stop::Gently)));
+    assert_eq!(window.news(), Event::Began(stop(Stop::Gently)));
+    window.ask(Request::Do(stop(Stop::Now)));
+    assert_eq!(window.news(), Event::Began(stop(Stop::Now)));
+    for _ in 0..2 {
+        assert!(matches!(window.news(), Event::Ended(_, Outcome::Done(None))));
+    }
 }
 
 #[test]

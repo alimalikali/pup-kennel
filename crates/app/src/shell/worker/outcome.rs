@@ -18,15 +18,15 @@ use crate::messages::{Offer, Outcome, Task};
 /// How long a project may take until it listens on its port.
 const TIME_TO_LISTEN: Duration = Duration::from_secs(60);
 
-/// Do a task. `strays` are the dev servers that the window shows.
-pub fn of(kennel: &Kennel, strays: &[Stray], task: &Task) -> Outcome {
-    let wait = |id| kennel.wait_until_ready(id, TIME_TO_LISTEN);
-    match task {
+/// Do a task. `strays` are the dev servers that the window shows. Without an outcome, a project started and
+/// [`of_start`] waits for the rest.
+pub fn of(kennel: &Kennel, strays: &[Stray], task: &Task) -> Option<Outcome> {
+    let started = |id, result: Result<(), StartError>| result.err().map(|problem| not_started(id, problem));
+    Some(match task {
         Task::Start { id, take_port } => {
-            let started = kennel.start(id, StartOptions { take_port: *take_port });
-            ready(kennel, id, started.and_then(|()| wait(id)))
+            return started(id, kennel.start(id, StartOptions { take_port: *take_port }));
         }
-        Task::Restart(id) => ready(kennel, id, kennel.restart(id).and_then(|()| wait(id))),
+        Task::Restart(id) => return started(id, kennel.restart(id)),
         Task::Stop { id, how } => quietly(kennel.stop(id, *how)),
         Task::Sleep(id) => quietly(kennel.sleep(id)),
         Task::Wake(id) => quietly(kennel.wake(id)),
@@ -38,7 +38,7 @@ pub fn of(kennel: &Kennel, strays: &[Stray], task: &Task) -> Outcome {
         Task::Add(draft) => quietly(kennel.add(draft.clone())),
         Task::Update(id, draft) => quietly(kennel.update(id, draft.clone())),
         Task::Remove(id) => quietly(kennel.remove(id)),
-    }
+    })
 }
 
 /// The window shows enough when it worked.
@@ -50,8 +50,9 @@ fn failed(problem: &impl Display, offer: Option<Offer>) -> Outcome {
     Outcome::Failed { message: problem.to_string(), last_lines: Vec::new(), offer }
 }
 
-fn ready(kennel: &Kennel, id: &ProjectId, result: Result<Ready, StartError>) -> Outcome {
-    let ready = match result {
+/// Wait until a project that started is there.
+pub fn of_start(kennel: &Kennel, id: &ProjectId) -> Outcome {
+    let ready = match kennel.wait_until_ready(id, TIME_TO_LISTEN) {
         Ok(ready) => ready,
         Err(problem) => return not_started(id, problem),
     };
