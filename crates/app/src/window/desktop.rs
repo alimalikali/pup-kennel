@@ -1,9 +1,10 @@
-//! What comes from the window system: keys that work everywhere, and whether somebody looks at the window.
+//! What comes from the window system: the first size, keys that work everywhere, and whether somebody looks at
+//! the window.
 
-use std::rc::Rc;
+use std::{env, rc::Rc};
 
 use slint::{
-    ComponentHandle as _, PlatformError,
+    ComponentHandle as _, LogicalSize, PhysicalSize, PlatformError,
     winit_030::{
         EventResult, WinitWindowAccessor as _,
         winit::{
@@ -17,6 +18,12 @@ use slint::{
 use super::{screen::Screen, state::State};
 use crate::ui::AppWindow;
 
+/// What a panel and the title bar take from the height of a screen, with a little air.
+const PANEL_AND_TITLE: f32 = 88.0;
+
+/// Left free beside a window that is as wide as the screen.
+const BESIDE: f32 = 32.0;
+
 /// A key that does the same wherever the keyboard focus is, also when nothing has it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shortcut {
@@ -24,6 +31,41 @@ enum Shortcut {
     Search,
     /// Close what is open.
     Escape,
+}
+
+/// Show the window for the first time, no larger than its screen has room for.
+pub fn open(app: &AppWindow) -> Result<(), PlatformError> {
+    // Wayland makes the window only when it is shown, and tells it how much room there is.
+    if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|name| env::var_os(name).is_some()) {
+        return app.show();
+    }
+    let app = app.clone_strong();
+    let opening = slint::spawn_local(async move {
+        // It is there now, on a screen that it knows, and nobody has seen it yet.
+        if let Ok(window) = app.window().winit_window().await {
+            let own = LogicalSize::new(app.get_own_width(), app.get_own_height());
+            app.window().set_size(fitting(own, screen_of(&window)));
+        }
+        // It fails only when the connection to the screen is lost, and then the app ends anyway.
+        let _ = app.show();
+    });
+    opening.map(drop).map_err(|error| error.to_string().into())
+}
+
+/// How large the screen is that the window is on, in the units of the window.
+fn screen_of(window: &Window) -> LogicalSize {
+    let size = window.current_monitor().map(|screen| screen.size()).unwrap_or_default();
+    PhysicalSize::new(size.width, size.height).to_logical(window.scale_factor() as f32)
+}
+
+/// The size for a window that would like its `own` one, on a screen of this size. It may be less than the window
+/// allows, but then the window manager doesn't go below that.
+fn fitting(own: LogicalSize, screen: LogicalSize) -> LogicalSize {
+    // Some virtual screens say nothing about themselves.
+    if screen.width <= 1.0 || screen.height <= 1.0 {
+        return own;
+    }
+    LogicalSize::new(own.width.min(screen.width - BESIDE), own.height.min(screen.height - PANEL_AND_TITLE))
 }
 
 /// Listen to the window system from now on.
@@ -118,6 +160,17 @@ mod tests {
         assert_eq!(shortcut(&letter("ک"), K, CONTROL), Some(Shortcut::Search), "Urdu");
         assert_eq!(shortcut(&letter("k"), T, CONTROL), Some(Shortcut::Search), "Dvorak");
         assert_eq!(shortcut(&letter("t"), K, CONTROL), None, "Dvorak");
+    }
+
+    #[test]
+    fn opens_no_larger_than_its_screen_has_room_for() {
+        let own = LogicalSize::new(1000.0, 780.0);
+        let opens = |width, height| fitting(own, LogicalSize::new(width, height));
+        assert_eq!(opens(1920.0, 1080.0), own);
+        assert_eq!(opens(1366.0, 768.0), LogicalSize::new(1000.0, 680.0), "a cheaper laptop");
+        assert_eq!(opens(960.0, 540.0), LogicalSize::new(928.0, 452.0), "full HD at twice the size");
+        assert_eq!(opens(1024.0, 1280.0), LogicalSize::new(992.0, 780.0), "only too wide");
+        assert_eq!(opens(1.0, 1.0), own, "a screen that says nothing about itself");
     }
 
     #[test]

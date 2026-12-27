@@ -91,8 +91,11 @@ export component AppWindow inherits Window {
     icon: @image-url("../../../assets/icons/48.png");
     background: Theme.field;
     default-font-family: Theme.font;
-    preferred-width: 1000px;
-    preferred-height: 780px;
+    // How large the window opens where there is room for it.
+    out property <length> own-width: 1000px;
+    out property <length> own-height: 780px;
+    preferred-width: root.own-width;
+    preferred-height: root.own-height;
     min-width: 720px;
     min-height: 480px;
 
