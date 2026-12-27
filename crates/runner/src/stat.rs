@@ -8,6 +8,8 @@ use kennel_core::ProcessKey;
 #[derive(Clone, Copy, Debug)]
 pub struct Stat {
     pub key: ProcessKey,
+    /// It has ended, and only waits for its parent to notice.
+    pub ended: bool,
     pub parent: u32,
     pub session: u32,
 }
@@ -19,10 +21,11 @@ impl Stat {
         // The second field is the name in brackets. It may hold spaces and brackets of its own.
         let behind_name = line.iter().rposition(|byte| *byte == b')')?;
         let mut fields = std::str::from_utf8(line.get(behind_name + 1..)?).ok()?.split_ascii_whitespace();
-        let parent = fields.nth(1)?.parse().ok()?;
+        let ended = matches!(fields.next()?, "Z" | "X");
+        let parent = fields.next()?.parse().ok()?;
         let session = fields.nth(1)?.parse().ok()?;
         let start_ticks = fields.nth(15)?.parse().ok()?;
-        Some(Self { key: ProcessKey { pid, start_ticks }, parent, session })
+        Some(Self { key: ProcessKey { pid, start_ticks }, ended, parent, session })
     }
 
     /// Every process there is.

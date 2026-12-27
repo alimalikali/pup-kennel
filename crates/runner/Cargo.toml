@@ -10,9 +10,7 @@ publish.workspace = true
 
 [dependencies]
 kennel-core.workspace = true
-rustix = { workspace = true, features = ["event", "fs", "pipe", "process", "rand"] }
-
-[dev-dependencies]
+rustix = { workspace = true, features = ["event", "fs", "pipe", "process"] }
 tempfile.workspace = true
 
 [lints]

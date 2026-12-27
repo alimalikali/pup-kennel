@@ -2,7 +2,10 @@
 //! Kennel did not start.
 
 mod cgroup;
+mod environment;
+mod kept;
 mod log;
+mod login;
 mod names;
 mod screen;
 mod shell;
