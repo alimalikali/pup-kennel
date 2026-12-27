@@ -16,12 +16,17 @@ use kennel_probe::{KernelProbe, KernelVisitSensor};
 
 const ROUNDS: usize = 200;
 
-/// Times are in milliseconds.
+/// What was measured. Times are in milliseconds.
 pub struct Numbers {
+    /// Processes on this machine.
     pub processes: usize,
+    /// Ports that something listens on.
     pub listeners: usize,
+    /// Getting ready and looking for the first time.
     pub cold: f64,
+    /// Half of the later looks were faster than this.
     pub warm_median: f64,
+    /// All but one in twenty of the later looks were faster than this.
     pub warm_p95: f64,
     /// One look for visitors of three sleeping projects with two open connections each.
     pub visited: f64,
