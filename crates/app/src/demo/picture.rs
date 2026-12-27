@@ -1,0 +1,114 @@
+//! Draws the window into a file, without a screen.
+
+use std::{
+    fs::File,
+    io::BufWriter,
+    path::{Path, PathBuf},
+    rc::Rc,
+    thread::sleep,
+    time::Duration,
+};
+
+use kennel_core::testing::HOME;
+use slint::{
+    ComponentHandle as _, PhysicalSize, PlatformError,
+    platform::{
+        Platform, WindowAdapter, WindowEvent,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    },
+};
+
+use super::worker::{Data, overview};
+use crate::{messages::Event, window::Screen};
+
+/// What to draw, from the arguments.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    /// The file to write. Without one, the window opens.
+    pub file: Option<PathBuf>,
+    /// The pretend laptop.
+    pub data: Data,
+    size: (u32, u32),
+    scale: f32,
+    show: Vec<String>,
+}
+
+impl Wanted {
+    /// Read `[--data NAME] [--screenshot FILE] [--size WxH] [--scale N] [--show THING,THING]`.
+    pub fn read(mut arguments: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut wanted = Self { size: (1000, 780), scale: 1.0, ..Self::default() };
+        while let Some(name) = arguments.next() {
+            let value = arguments.next().ok_or_else(|| format!("{name} needs a value"))?;
+            let wrong = || format!("{name} can't be {value}");
+            match name.as_str() {
+                "--screenshot" => wanted.file = Some(value.into()),
+                "--data" => wanted.data = Data::from_name(&value).ok_or_else(wrong)?,
+                "--scale" => wanted.scale = value.parse().map_err(|_| wrong())?,
+                "--show" => wanted.show = value.split(',').map(str::to_owned).collect(),
+                "--size" => {
+                    let (width, height) = value.split_once('x').ok_or_else(wrong)?;
+                    let number = |text: &str| text.parse().map_err(|_| wrong());
+                    wanted.size = (number(width)?, number(height)?);
+                }
+                _ => return Err(format!("There is no option {name}")),
+            }
+        }
+        Ok(wanted)
+    }
+}
+
+/// A platform with one window that lives only in memory.
+struct Headless(Rc<MinimalSoftwareWindow>);
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Draw the window and write it to `file`.
+pub fn take(wanted: &Wanted, file: &Path) -> Result<(), String> {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).map_err(|error| error.to_string())?;
+    let screen = Screen::new(HOME.into()).map_err(|error| error.to_string())?;
+    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: wanted.scale });
+    let pixels = |length: u32| (f64::from(length) * f64::from(wanted.scale)).round() as u32;
+    window.set_size(PhysicalSize::new(pixels(wanted.size.0), pixels(wanted.size.1)));
+    screen.app.show().map_err(|error| error.to_string())?;
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+
+    for look in 0..60 {
+        screen.hear(Event::Looked(Box::new(overview(wanted.data, look))));
+    }
+    screen.draw();
+    settle();
+    for thing in &wanted.show {
+        show(&screen, thing)?;
+        settle();
+    }
+    let picture = screen.app.window().take_snapshot().map_err(|error| error.to_string())?;
+    let file = File::create(file).map_err(|error| error.to_string())?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), picture.width(), picture.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(picture.as_bytes()))
+        .map_err(|error| error.to_string())
+}
+
+/// Let small movements end.
+fn settle() {
+    for _ in 0..4 {
+        slint::platform::update_timers_and_animations();
+        sleep(Duration::from_millis(60));
+    }
+    slint::platform::update_timers_and_animations();
+}
+
+fn show(screen: &Screen, thing: &str) -> Result<(), String> {
+    match thing {
+        "bottom" => screen.app.invoke_scroll_to_end(),
+        _ => return Err(format!("There is no {thing} to show")),
+    }
+    Ok(())
+}

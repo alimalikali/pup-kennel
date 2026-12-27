@@ -14,12 +14,13 @@ path = "src/main.rs"
 
 [features]
 # The window with a pretend laptop: `pup-kennel --demo`. Not part of the released program.
-demo = ["kennel-core/testing"]
+demo = ["kennel-core/testing", "dep:png"]
 
 [dependencies]
 kennel-core.workspace = true
 kennel-probe.workspace = true
 kennel-runner.workspace = true
+png = { workspace = true, optional = true }
 slint.workspace = true
 
 [dev-dependencies]

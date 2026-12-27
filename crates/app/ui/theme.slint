@@ -1,14 +1,14 @@
 import "../../../assets/fonts/Barlow-Regular.ttf";
 import "../../../assets/fonts/Barlow-Medium.ttf";
 import "../../../assets/fonts/Barlow-SemiBold.ttf";
-import "../../../assets/fonts/BarlowSemiCondensed-SemiBold.ttf";
+import "../../../assets/fonts/PortTag-SemiBold.ttf";
 
 // The colours and sizes of the window.
 export global Theme {
     out property <color> field: #17232e;
+    out property <color> well: #121c25;
     out property <color> board: #203040;
-    out property <color> board-hover: #2a3d50;
-    out property <color> board-pressed: #1b2937;
+    out property <color> raised: #1b2a38;
     out property <color> line: #2c3f50;
     out property <color> edge: #435a6d;
     out property <color> chalk: #eaf0f2;
@@ -23,7 +23,21 @@ export global Theme {
     out property <color> coral-ink: #3a0f06;
 
     out property <string> font: "Barlow";
-    out property <string> tag-font: "Barlow Semi Condensed";
+    // Digits of the same width, and nothing else.
+    out property <string> tag-font: "Port Tag";
     out property <length> margin: 26px;
     out property <duration> quick: 140ms;
+}
+
+// Where the keyboard focus went, so that the page can scroll to it.
+export global Reveal {
+    in-out property <length> y;
+    in-out property <length> height;
+    in-out property <int> count;
+
+    public function show(y: length, height: length) {
+        self.y = y;
+        self.height = height;
+        self.count += 1;
+    }
 }

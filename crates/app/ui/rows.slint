@@ -1,12 +1,81 @@
-import { Entry, Tone } from "data.slint";
-import { PushButton, Tag, Weight } from "parts.slint";
-import { Theme } from "theme.slint";
+import { Action, Entry, Tone } from "data.slint";
+import { FocusRing, PushButton, Tag, Weight } from "parts.slint";
+import { Reveal, Theme } from "theme.slint";
+
+component Actions inherits HorizontalLayout {
+    in property <Entry> entry;
+    callback act(Action);
+
+    alignment: end;
+    spacing: 8px;
+
+    if root.entry.can-start: PushButton { text: "Start"; weight: Weight.go; enabled: !root.entry.busy; clicked => { root.act(Action.start); } }
+    if root.entry.can-wake: PushButton { text: "Wake"; weight: Weight.wake; enabled: !root.entry.busy; clicked => { root.act(Action.wake); } }
+    if root.entry.can-open: PushButton { text: "Open"; enabled: !root.entry.busy; clicked => { root.act(Action.open); } }
+    if root.entry.can-sleep: PushButton { text: "Sleep"; enabled: !root.entry.busy; clicked => { root.act(Action.sleep); } }
+    if root.entry.can-edit: PushButton { text: "Edit"; enabled: !root.entry.busy; clicked => { root.act(Action.edit); } }
+    if root.entry.can-save: PushButton { text: "Save as project"; enabled: !root.entry.busy; clicked => { root.act(Action.save); } }
+    if root.entry.can-stop: PushButton { text: "Stop"; enabled: !root.entry.busy; clicked => { root.act(Action.stop); } }
+}
+
+// Two texts that read as one. The first one is brighter or coloured.
+component TwoTone inherits HorizontalLayout {
+    in property <string> lead;
+    in property <color> lead-color: Theme.chalk;
+    in property <int> lead-weight: 400;
+    in property <string> rest;
+    in property <length> size: 15px;
+
+    Text {
+        text: root.lead;
+        color: root.lead-color;
+        font-size: root.size;
+        font-weight: root.lead-weight;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 0;
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+        // The first text is rounded up to whole pixels, which would leave a gap in front of a comma.
+        Text {
+            x: -1px;
+            width: parent.width + 1px;
+            height: parent.height;
+            text: root.rest;
+            color: Theme.mist;
+            font-size: root.size;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
 
 // A project or a dev server.
 export component EntryLine inherits Rectangle {
     in property <Entry> entry;
+    // Narrow windows show the two numbers below each other.
+    in property <bool> narrow;
+    // Whether a click opens it.
+    in property <bool> opens;
+    in property <bool> is-open;
+    callback act(Action);
+    callback toggled;
 
     height: 57px;
+
+    // Nearly nothing, just enough to say that the row reacts.
+    Rectangle {
+        x: -10px;
+        width: parent.width + 20px;
+        y: 1px;
+        height: parent.height - 1px;
+        border-radius: 7px;
+        background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
+        animate background { duration: Theme.quick; }
+    }
 
     Rectangle {
         y: 0;
@@ -14,12 +83,45 @@ export component EntryLine inherits Rectangle {
         background: Theme.line;
     }
 
+    touch := TouchArea {
+        enabled: root.opens;
+        mouse-cursor: root.opens ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.toggled(); }
+    }
+
+    scope := FocusScope {
+        x: -6px;
+        y: 5px;
+        width: parent.width + 12px;
+        height: 47px;
+        enabled: root.opens;
+        focus-on-click: false;
+        accessible-role: button;
+        accessible-label: root.entry.name + ", " + root.entry.lead + root.entry.rest;
+        accessible-expandable: true;
+        accessible-expanded: root.is-open;
+        accessible-action-default => { root.toggled(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.show(root.absolute-position.y, root.height);
+            }
+        }
+        if scope.has-focus: FocusRing { }
+    }
+
     HorizontalLayout {
         y: 1px;
         height: 56px;
 
         VerticalLayout {
-            width: 104px;
+            width: root.narrow ? 96px : 104px;
             alignment: center;
             HorizontalLayout {
                 alignment: start;
@@ -30,65 +132,55 @@ export component EntryLine inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
+            padding-right: 16px;
             Text {
                 text: root.entry.name;
                 color: Theme.chalk;
                 font-size: 18px;
                 font-weight: 500;
+                horizontal-alignment: left;
                 overflow: elide;
             }
-            HorizontalLayout {
-                Text {
-                    text: root.entry.lead;
-                    color: root.entry.tone == Tone.awake ? Theme.meadow
-                        : root.entry.tone == Tone.asleep ? Theme.dusk
-                        : root.entry.tone == Tone.warning ? Theme.coral
-                        : Theme.mist;
-                    font-size: 15px;
-                    horizontal-stretch: 0;
-                }
-                Text {
-                    text: root.entry.rest;
-                    color: Theme.mist;
-                    font-size: 15px;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
+            TwoTone {
+                lead: root.entry.lead;
+                lead-color: root.entry.tone == Tone.awake ? Theme.meadow
+                    : root.entry.tone == Tone.asleep ? Theme.dusk
+                    : root.entry.tone == Tone.warning ? Theme.coral
+                    : Theme.mist;
+                rest: root.entry.rest;
             }
         }
 
-        HorizontalLayout {
-            width: 190px;
+        if root.narrow: VerticalLayout {
+            width: 104px;
+            alignment: center;
             Text {
                 text: root.entry.memory;
                 color: Theme.chalk;
                 font-size: 15.5px;
                 font-weight: 500;
-                vertical-alignment: center;
-                horizontal-stretch: 0;
             }
             Text {
-                text: root.entry.memory == "" ? "" : ", " + root.entry.processor;
+                text: root.entry.processor;
                 color: Theme.mist;
-                font-size: 15.5px;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
+                font-size: 15px;
             }
         }
 
+        if !root.narrow: TwoTone {
+            width: 190px;
+            lead: root.entry.memory;
+            lead-weight: 500;
+            rest: root.entry.memory == "" ? "" : ", " + root.entry.processor;
+            size: 15.5px;
+        }
+
         VerticalLayout {
-            width: 236px;
+            width: root.narrow ? 214px : 236px;
             alignment: center;
-            HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                if root.entry.can-start: PushButton { text: "Start"; weight: Weight.go; enabled: !root.entry.busy; }
-                if root.entry.can-wake: PushButton { text: "Wake"; weight: Weight.wake; enabled: !root.entry.busy; }
-                if root.entry.can-open: PushButton { text: "Open"; enabled: !root.entry.busy; }
-                if root.entry.can-sleep: PushButton { text: "Sleep"; enabled: !root.entry.busy; }
-                if root.entry.can-edit: PushButton { text: "Edit"; enabled: !root.entry.busy; }
-                if root.entry.can-save: PushButton { text: "Save as project"; enabled: !root.entry.busy; }
-                if root.entry.can-stop: PushButton { text: "Stop"; enabled: !root.entry.busy; }
+            Actions {
+                entry: root.entry;
+                act(action) => { root.act(action); }
             }
         }
     }

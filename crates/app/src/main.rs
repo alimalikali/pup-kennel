@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // Only while the parts are put together.
 
+#[cfg(feature = "demo")]
+mod demo;
 mod messages;
 mod present;
 mod window;
@@ -11,9 +13,15 @@ mod ui {
     slint::include_modules!();
 }
 
-use slint::ComponentHandle as _;
+use std::process::ExitCode;
 
-fn main() -> Result<(), slint::PlatformError> {
-    let app = ui::AppWindow::new()?;
-    app.run()
+fn main() -> ExitCode {
+    #[cfg(feature = "demo")]
+    if std::env::args().nth(1).as_deref() == Some("--demo") {
+        return demo::main(std::env::args().skip(2));
+    }
+    eprintln!(
+        "The window is not connected to the laptop yet. Build it with `--features demo` and start it with `--demo`."
+    );
+    ExitCode::FAILURE
 }

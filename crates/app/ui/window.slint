@@ -1,13 +1,36 @@
 import { Action, Entry, MemoryPart, Metal, PortItem, Reading, Share, Tone } from "data.slint";
+import { MemoryBar, Readings } from "page.slint";
+import { Heading, PushButton, Weight } from "parts.slint";
 import { EntryLine } from "rows.slint";
-import { Theme } from "theme.slint";
+import { ScrollBar } from "scroll.slint";
+import { Reveal, Theme } from "theme.slint";
 
 export { Action, Entry, MemoryPart, Metal, PortItem, Reading, Share, Tone }
 
 export component AppWindow inherits Window {
     in property <string> headline;
+    in property <[Reading]> readings;
     in property <[Entry]> projects;
+    in property <bool> no-projects;
     in property <[Entry]> left-running;
+    in property <string> stop-all;
+    in property <[Entry]> others;
+    in property <[PortItem]> ports;
+    in property <[MemoryPart]> memory;
+
+    // Room between the margins, which decides what fits into the memory bar.
+    out property <length> page-width: root.width - 2 * Theme.margin;
+    property <bool> narrow: root.width < 860px;
+
+    public function scroll-to-end() {
+        page.content-y = min(0px, page.height - page.content-height);
+    }
+
+    callback resized;
+    callback act-on-project(key: string, action: Action);
+    callback act-on-server(key: string, action: Action);
+    callback stop-all-left-running;
+    callback add-folder;
 
     title: "Pup Kennel";
     background: Theme.field;
@@ -17,17 +40,105 @@ export component AppWindow inherits Window {
     min-width: 720px;
     min-height: 480px;
 
-    VerticalLayout {
-        padding: Theme.margin;
-        alignment: start;
-        Text {
-            text: root.headline;
-            color: Theme.chalk;
-            font-size: 27px;
-            font-weight: 500;
-            wrap: word-wrap;
+    changed page-width => { root.resized(); }
+
+    page := Flickable {
+        y: 78px;
+        height: root.height - self.y;
+        mouse-drag-pan-enabled: false;
+
+        VerticalLayout {
+            padding-left: Theme.margin;
+            padding-right: Theme.margin;
+            padding-top: 12px;
+            padding-bottom: 24px;
+            alignment: start;
+
+            Text {
+                text: root.headline;
+                color: Theme.chalk;
+                font-size: 27px;
+                font-weight: 500;
+                letter-spacing: -0.1px;
+                line-height-factor: 1.04;
+                wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                padding-top: 10px;
+                Readings { readings: root.readings; }
+            }
+
+            VerticalLayout {
+                padding-top: 27px;
+                Heading {
+                    text: "Projects";
+                    PushButton { text: "Add a folder"; clicked => { root.add-folder(); } }
+                }
+                Rectangle { height: 6px; }
+                for entry in root.projects: EntryLine {
+                    entry: entry;
+                    narrow: root.narrow;
+                    act(action) => { root.act-on-project(entry.key, action); }
+                }
+            }
+
+            if root.left-running.length > 0: VerticalLayout {
+                padding-top: 27px;
+                Heading {
+                    text: "Left running";
+                    note: "Nothing is connected to these";
+                    if root.stop-all != "": PushButton {
+                        text: root.stop-all;
+                        weight: Weight.end;
+                        clicked => { root.stop-all-left-running(); }
+                    }
+                }
+                Rectangle { height: 6px; }
+                for entry in root.left-running: EntryLine {
+                    entry: entry;
+                    narrow: root.narrow;
+                    act(action) => { root.act-on-server(entry.key, action); }
+                }
+            }
+
+            if root.others.length > 0: VerticalLayout {
+                padding-top: 27px;
+                Heading { text: "Other dev servers"; }
+                Rectangle { height: 6px; }
+                for entry in root.others: EntryLine {
+                    entry: entry;
+                    narrow: root.narrow;
+                    act(action) => { root.act-on-server(entry.key, action); }
+                }
+            }
+
+            if root.memory.length > 0: VerticalLayout {
+                padding-top: 27px;
+                spacing: 8px;
+                Heading { text: "Where your memory is"; height: 21px; }
+                MemoryBar { parts: root.memory; }
+            }
         }
-        for entry in root.projects: EntryLine { entry: entry; }
-        for entry in root.left-running: EntryLine { entry: entry; }
+    }
+
+    ScrollBar {
+        x: root.width - self.width;
+        y: page.y;
+        height: page.height;
+        visible-height: page.height;
+        content-height: page.content-height;
+        content-y <=> page.content-y;
+    }
+
+    // Scrolls to what the keyboard reached.
+    property <int> revealed: Reveal.count;
+    changed revealed => {
+        let top = Reveal.y - page.absolute-position.y;
+        if (top < 12px) {
+            page.content-y = min(0px, page.content-y + 12px - top);
+        } else if (top + Reveal.height > page.height - 12px) {
+            page.content-y -= top + Reveal.height - page.height + 12px;
+        }
     }
 }

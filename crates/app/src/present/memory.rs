@@ -57,16 +57,7 @@ pub fn memory(groups: &[AppGroup], machine: &Machine, width: f32) -> Vec<MemoryP
             let widths = widths(&parts, width);
             let is_narrow = |(part, width): (&Part, &f32)| part.kind == Share::App && *width < part.need();
             if !parts.iter().zip(&widths).any(is_narrow) {
-                return parts
-                    .into_iter()
-                    .zip(widths)
-                    .map(|(part, own)| MemoryPart {
-                        name: part.name.into(),
-                        size: bytes(part.memory).into(),
-                        part: own / width,
-                        kind: part.kind,
-                    })
-                    .collect();
+                return place(parts, &widths, width);
             }
         }
         match apps.pop() {
@@ -74,6 +65,25 @@ pub fn memory(groups: &[AppGroup], machine: &Machine, width: f32) -> Vec<MemoryP
             None => rest += std::mem::take(&mut others),
         }
     }
+}
+
+fn place(parts: Vec<Part>, widths: &[f32], width: f32) -> Vec<MemoryPart> {
+    let mut start = 0.0;
+    parts
+        .into_iter()
+        .zip(widths)
+        .map(|(part, own)| {
+            let (begins, part_of_all) = (start, own / width);
+            start += part_of_all;
+            MemoryPart {
+                name: part.name.into(),
+                size: bytes(part.memory).into(),
+                start: begins,
+                part: part_of_all,
+                kind: part.kind,
+            }
+        })
+        .collect()
 }
 
 fn arrange(apps: &[Part], others: u64, projects: u64, rest: u64, free: u64) -> Vec<Part> {
