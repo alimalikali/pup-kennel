@@ -115,6 +115,11 @@ others work for a moment now and then while nobody uses them. Automatic sleep is
 on a port: nobody could visit another one, so nothing would wake it. While visitors can't be counted, every
 project stays awake.
 
+What a project is connected to inside itself, such as its own API or a database engine that it started, is no
+visitor. Both ends of such a connection carry the number of the project's cgroup. Every connection counts while a
+browser or an editor that the project opened runs in there too, and always for dev servers outside Kennel, which
+may share their cgroup with a browser.
+
 Projects that start containers can't sleep, also when a script starts them, because the containers run outside the
 unit. Neither can a project that Kennel did not start, until it is restarted with Kennel.
 

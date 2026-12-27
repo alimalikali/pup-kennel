@@ -212,6 +212,15 @@ mod visitors {
         assert!(!monitor.look().unwrap().strays[0].left_running);
     }
 
+    #[test]
+    fn of_a_dev_server_outside_kennel_may_share_its_cgroup() {
+        let laptop = Laptop::new();
+        laptop.dev_server(700, "debate-lab", 3001);
+        orphan(&laptop);
+        laptop.linux.state().from_inside.insert(port(3001), 1);
+        assert!(!laptop.stray().left_running, "a browser from the same terminal");
+    }
+
     /// Whoever stops everything that was left running looks only once.
     #[test]
     fn are_counted_before_a_dev_server_is_called_left_running() {

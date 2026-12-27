@@ -204,6 +204,25 @@ fn keeps_a_project_awake_while_somebody_is_connected() {
 }
 
 #[test]
+fn puts_a_project_to_sleep_that_is_only_connected_to_itself() {
+    let night = Night::with(&[drowsy(ledgerly(), 10), drowsy(portfolio(), 10)]);
+    night.linux.state().from_inside.extend([(port(3000), 2), (port(5173), 1)]);
+    night.linux.state().visitors.insert(port(5173), 1);
+    night.expect(10 * MINUTE - 10, "ledgerly", false).expect(10 * MINUTE + 10, "ledgerly", true);
+    night.expect(20 * MINUTE, "portfolio", false).stop_at(21 * MINUTE).watch().unwrap();
+}
+
+#[test]
+fn counts_the_browser_that_a_project_opened_as_a_visitor() {
+    let night = Night::with(&[drowsy(ledgerly(), 10)]);
+    open_firefox(&night.linux, "ledgerly", 700);
+    night.linux.state().from_inside.insert(port(3000), 1);
+    night.at(15 * MINUTE, |linux| linux.state().from_inside.clear());
+    night.expect(25 * MINUTE - 6_000, "ledgerly", false).expect(25 * MINUTE + 6_000, "ledgerly", true);
+    night.stop_at(26 * MINUTE).watch().unwrap();
+}
+
+#[test]
 fn keeps_a_project_awake_while_it_works() {
     let night = Night::with(&[drowsy(ledgerly(), 10), drowsy(portfolio(), 10)]);
     for second in 0..8 * 60 {
