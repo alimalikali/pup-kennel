@@ -43,14 +43,19 @@ impl Parts {
             Box::new(KernelProbe::new()?),
             Box::new(SystemClock::default()),
             current_uid(),
-            self.paths.home.clone(),
+            self.home(),
         ))
     }
 
     pub fn monitor(&self) -> Result<Monitor, Failure> {
         let probe = Box::new(KernelProbe::new()?);
-        let (supervisor, home) = (Arc::clone(&self.supervisor), self.paths.home.clone());
-        Ok(Monitor::new(probe, supervisor, self.store.clone(), current_uid(), home))
+        Ok(Monitor::new(probe, Arc::clone(&self.supervisor), self.store.clone(), current_uid(), self.home()))
+    }
+
+    /// The home folder as the kernel names it, without links, because it is compared with the folders
+    /// that programs run in.
+    fn home(&self) -> PathBuf {
+        self.paths.home.canonicalize().unwrap_or_else(|_| self.paths.home.clone())
     }
 }
 

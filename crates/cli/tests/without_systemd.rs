@@ -4,6 +4,7 @@
 
 use std::{
     fs,
+    io::{BufRead, BufReader},
     net::TcpListener,
     path::PathBuf,
     process::{Command, Output, Stdio},
@@ -129,6 +130,25 @@ fn never_stops_what_it_runs_in() {
     drop(listener);
     let free = desk.kennel(&["stop", &format!(":{port}")]);
     assert_eq!((free.code, free.err), (Some(3), format!("Nothing is using port {port}\n")));
+}
+
+#[test]
+fn closes_the_port_of_a_dev_server_also_when_the_home_folder_is_a_link() {
+    let desk = Desk::new();
+    let link = desk.0.path().join("link");
+    std::os::unix::fs::symlink(desk.home(), &link).unwrap();
+    let listen = "import socket, time; s = socket.create_server(('127.0.0.1', 0)); \
+                  print(s.getsockname()[1], flush=True); time.sleep(60)";
+    let mut server = desk.command("python3").args(["-c", listen]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut port = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
+    let port = port.trim();
+
+    let stopped =
+        Answer::from(desk.command(KENNEL).env("HOME", &link).args(["stop", port]).output().unwrap());
+    let said = format!("Stopped shop. Port {port} is free\n");
+    assert_eq!((stopped.code, stopped.out, stopped.err), (Some(0), said, String::new()));
+    assert!(!server.wait().unwrap().success());
 }
 
 #[test]
