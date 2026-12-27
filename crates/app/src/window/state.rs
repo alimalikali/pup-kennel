@@ -123,6 +123,7 @@ impl State {
             Event::Picked(Some(dir)) => effects = self.with_form(|form| form.picked(dir)),
             Event::NoFolderDialog => effects = self.with_form(Form::has_no_dialog),
             Event::Settings(settings) => self.settings = settings,
+            Event::Problem(problem) => self.notices.warn(&problem),
             Event::Show => effects.push(Effect::ComeForward),
             Event::Picked(None) => {}
         }
@@ -668,6 +669,13 @@ mod tests {
         state.hear(Event::Settings(Settings { tray_icon: true }));
         state.hear(Event::Settings(Settings { tray_icon: false }));
         assert!(!state.view().panel_icon);
+    }
+
+    #[test]
+    fn a_page_that_does_not_open_is_told() {
+        let mut state = state();
+        state.hear(Event::Problem("Could not open localhost:3000".into()));
+        assert_eq!(state.view().trouble.message, "Could not open localhost:3000");
     }
 
     #[test]

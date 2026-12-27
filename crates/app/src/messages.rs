@@ -84,6 +84,22 @@ pub enum Task {
     Remove(ProjectId),
 }
 
+impl Task {
+    /// The saved project that the task names.
+    pub fn project(&self) -> Option<&ProjectId> {
+        match self {
+            Self::Start { id, .. }
+            | Self::Stop { id, .. }
+            | Self::Restart(id)
+            | Self::Sleep(id)
+            | Self::Wake(id)
+            | Self::Update(id, _)
+            | Self::Remove(id) => Some(id),
+            Self::ClosePort { .. } | Self::StopStrays(_) | Self::Add(_) => None,
+        }
+    }
+}
+
 /// Something the window hears.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -105,6 +121,8 @@ pub enum Event {
     Log(ProjectId, Vec<String>),
     /// The settings, once at the start and after every change.
     Settings(Settings),
+    /// Something that has no [`Event::Ended`] did not work, such as opening a page. The text says why.
+    Problem(String),
     /// The app was started a second time, so the window should come to the front.
     Show,
 }

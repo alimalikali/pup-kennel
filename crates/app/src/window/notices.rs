@@ -1,6 +1,6 @@
 //! The bars at the bottom: what was done, and what did not work.
 
-use kennel_core::{ProjectId, words::one_line};
+use kennel_core::words::one_line;
 
 use crate::{
     messages::{Offer, Outcome, Task},
@@ -60,7 +60,7 @@ impl Notices {
     pub fn began(&mut self, task: &Task) {
         self.failures.retain(|failure| match &failure.about {
             About::Task(other) => {
-                other != task && (project_of(other).is_none() || project_of(other) != project_of(task))
+                other != task && (other.project().is_none() || other.project() != task.project())
             }
             About::Look | About::Other => true,
         });
@@ -131,22 +131,9 @@ impl Notices {
     }
 }
 
-fn project_of(task: &Task) -> Option<&ProjectId> {
-    match task {
-        Task::Start { id, .. }
-        | Task::Stop { id, .. }
-        | Task::Restart(id)
-        | Task::Sleep(id)
-        | Task::Wake(id)
-        | Task::Update(id, _)
-        | Task::Remove(id) => Some(id),
-        Task::ClosePort { .. } | Task::StopStrays(_) | Task::Add(_) => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use kennel_core::traits::Stop;
+    use kennel_core::{ProjectId, traits::Stop};
 
     use super::*;
 
