@@ -82,6 +82,8 @@ pub struct State {
     pub silent: bool,
     /// Processes that survive being asked and forced to end.
     pub immortal: Vec<u32>,
+    /// Processes that something starts again at once, with a new number and the same ports.
+    pub respawning: Vec<u32>,
     /// Whether the watcher can start.
     pub watcher_works: bool,
     /// How many times each of these fails from now on: `units`, `visited`, `attend`, `visitors`,
@@ -161,6 +163,7 @@ impl Default for FakeLinux {
             calls: Vec::new(),
             silent: false,
             immortal: Vec::new(),
+            respawning: Vec::new(),
             watcher_works: true,
             failing: HashMap::new(),
             asked: HashMap::new(),
@@ -220,8 +223,12 @@ impl FakeLinux {
     pub fn listen(&self, pid: u32, number: u16) -> &Self {
         let mut state = self.state();
         let holder = state.snapshot.process(pid).expect("the process was added first").clone();
-        let cgroup_id =
-            state.units.iter().find(|unit| unit.pids.contains(&pid)).map_or(1, |unit| unit.cgroup_id);
+        let unit = state.units.iter_mut().find(|unit| unit.pids.contains(&pid));
+        let cgroup_id = unit.map_or(1, |unit| {
+            // Nobody opens a port without using the processor.
+            unit.cpu_usec += 1000;
+            unit.cgroup_id
+        });
         let inode = 100_000 + u32::from(number);
         state.snapshot.listeners.push(Listener {
             port: port(number),
@@ -267,10 +274,30 @@ impl FakeLinux {
     }
 
     fn end(state: &mut State, pids: &[u32]) {
+        for &pid in pids {
+            if state.respawning.contains(&pid) {
+                Self::respawn(state, pid);
+            }
+        }
         state.snapshot.processes.retain(|process| !pids.contains(&process.key.pid));
         state.snapshot.listeners.retain(|listener| {
             listener.holders.is_empty() || listener.holders.iter().any(|holder| !pids.contains(&holder.pid))
         });
+    }
+
+    fn respawn(state: &mut State, pid: u32) {
+        let Some(mut process) = state.snapshot.process(pid).cloned() else { return };
+        state.next += 1;
+        let (old, new) =
+            (process.key, ProcessKey { pid: state.next, start_ticks: u64::from(state.next) * 100 });
+        process.key = new;
+        let place = state.snapshot.processes.partition_point(|other| other.key.pid < new.pid);
+        state.snapshot.processes.insert(place, process);
+        let details = state.details.get(&old).cloned().unwrap_or_default();
+        state.details.insert(new, details);
+        let holders = state.snapshot.listeners.iter_mut().flat_map(|listener| &mut listener.holders);
+        holders.filter(|holder| **holder == old).for_each(|holder| *holder = new);
+        state.respawning.push(new.pid);
     }
 
     fn running<'a>(state: &'a mut State, project: &ProjectId) -> Result<&'a mut Unit, SupervisorError> {
@@ -521,7 +548,7 @@ impl Supervisor for FakeLinux {
 }
 
 impl Terminator for FakeLinux {
-    fn terminate(&self, targets: &[ProcessKey], _grace: Duration) -> Result<(), TerminateError> {
+    fn terminate(&self, targets: &[ProcessKey], grace: Duration) -> Result<(), TerminateError> {
         let mut state = self.state();
         let mut pids: Vec<u32> = targets
             .iter()
@@ -532,7 +559,8 @@ impl Terminator for FakeLinux {
             .collect();
         pids.sort_unstable();
         let list: Vec<String> = pids.iter().map(ToString::to_string).collect();
-        state.calls.push(format!("terminate {}", list.join(" ")));
+        let how = if grace.is_zero() { " now" } else { "" };
+        state.calls.push(format!("terminate {}{how}", list.join(" ")));
         if let Some(&foreign) =
             pids.iter().find(|&&pid| state.snapshot.process(pid).is_some_and(|process| process.uid != UID))
         {
