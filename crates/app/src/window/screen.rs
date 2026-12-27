@@ -1,7 +1,7 @@
 //! Connects the Slint window with what the window knows.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::PathBuf,
     rc::{Rc, Weak},
     sync::mpsc::Sender,
@@ -41,6 +41,8 @@ pub struct Screen {
     lists: Lists,
     requests: RefCell<Option<Sender<Request>>>,
     panel: Panel,
+    /// The desktop's folder dialog is open, and the keyboard goes there.
+    has_dialog: Cell<bool>,
     /// The way to itself, for what goes on after a call has returned.
     this: Weak<Self>,
 }
@@ -88,6 +90,7 @@ impl Screen {
             lists,
             requests: RefCell::new(None),
             panel: Panel::default(),
+            has_dialog: Cell::new(false),
             this: this.clone(),
         });
         screen.connect();
@@ -106,6 +109,9 @@ impl Screen {
 
     /// Take in what the worker says, without drawing it yet.
     pub fn hear(&self, event: Event) {
+        if matches!(event, Event::Picked(_) | Event::NoFolderDialog) {
+            self.has_dialog.set(false);
+        }
         self.change(|state| state.hear(event));
     }
 
@@ -120,7 +126,7 @@ impl Screen {
     /// Put the window in front of the others, wherever it was.
     pub fn come_forward(&self) {
         // It fails only when the connection to the screen is lost, and then the app ends anyway.
-        let _ = desktop::raise(&self.app);
+        let _ = desktop::raise(&self.app, self.has_dialog.get());
         self.look_around();
     }
 
@@ -270,7 +276,10 @@ impl Screen {
                         screen.did(State::has_no_panel);
                     }
                 }),
-                Effect::PickFolder => self.ask(Request::PickFolder(desktop::name(&self.app))),
+                Effect::PickFolder => {
+                    self.has_dialog.set(true);
+                    self.ask(Request::PickFolder(desktop::name(&self.app)));
+                }
             }
         }
     }

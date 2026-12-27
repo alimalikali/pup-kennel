@@ -146,8 +146,8 @@ pub fn has_focus(app: &AppWindow) -> bool {
     app.window().with_winit_window(Window::has_focus).unwrap_or(true)
 }
 
-/// Put the window in front of the others, wherever it was.
-pub fn raise(app: &AppWindow) -> Result<(), PlatformError> {
+/// Put the window in front of the others, wherever it was. With an open dialog of its own it stays behind that.
+pub fn raise(app: &AppWindow, has_dialog: bool) -> Result<(), PlatformError> {
     app.show()?;
     app.window().set_minimized(false);
     app.window().with_winit_window(|window| {
@@ -155,7 +155,7 @@ pub fn raise(app: &AppWindow) -> Result<(), PlatformError> {
         // Wayland is the one that doesn't tell this. There no app can raise itself, so it asks for attention.
         if window.is_minimized().is_none() {
             window.request_user_attention(Some(UserAttentionType::Informational));
-        } else {
+        } else if !has_dialog {
             let app = app.as_weak();
             Timer::single_shot(SOON, move || {
                 if let Some(app) = app.upgrade() {
