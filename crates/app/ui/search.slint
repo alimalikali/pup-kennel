@@ -153,7 +153,9 @@ export component Answers inherits Rectangle {
                 Actions {
                     entry: answer.project;
                     on-board: true;
-                    act(action) => { root.act(index, action); }
+                    act(action, by-keyboard) => {
+                        root.act(index, action);
+                    }
                 }
             }
 

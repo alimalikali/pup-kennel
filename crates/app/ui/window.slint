@@ -6,7 +6,7 @@ import { Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine, OpenedPart } from "rows.slint";
 import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
-import { Theme } from "theme.slint";
+import { Return, Theme } from "theme.slint";
 
 export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Theme, Tone, Trouble }
 
@@ -100,7 +100,7 @@ export component AppWindow inherits Window {
     page := ScrollPage {
         y: 78px;
         height: root.height - self.y;
-        is-covered: root.form.open;
+        is-covered: root.is-covered;
 
         VerticalLayout {
             padding-left: Theme.margin;
@@ -139,7 +139,13 @@ export component AppWindow inherits Window {
                 padding-top: 27px;
                 Heading {
                     text: "Projects";
-                    PushButton { text: "Add a folder"; clicked => { root.add-folder(); } }
+                    add-button := PushButton {
+                        text: "Add a folder";
+                        clicked => {
+                            Return.place = self.has-focus ? "add" : "";
+                            root.add-folder();
+                        }
+                    }
                 }
                 Rectangle { height: 6px; }
                 for entry in root.projects: VerticalLayout {
@@ -295,6 +301,17 @@ export component AppWindow inherits Window {
         select(index) => { root.select-answer(index); }
         press(index) => { root.press-answer(index); }
         act(index, action) => { root.act-on-answer(index, action); }
+    }
+
+    property <bool> is-covered: root.form.open;
+    changed is-covered => {
+        if (!self.is-covered) {
+            resting.focus();
+            if (Return.place == "add") {
+                add-button.take-focus();
+            }
+            Return.go();
+        }
     }
 
     if root.form.open: ProjectForm {

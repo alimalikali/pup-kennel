@@ -50,3 +50,14 @@ export global Reveal {
         self.count += 1;
     }
 }
+
+// Where the keyboard focus belongs after something that lay over the page is gone.
+export global Return {
+    // The key of the row, or the name of the button. Empty when the mouse was used.
+    in-out property <string> place;
+    in-out property <int> count;
+
+    public function go() {
+        self.count += 1;
+    }
+}

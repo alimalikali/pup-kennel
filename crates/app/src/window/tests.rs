@@ -8,9 +8,10 @@ use std::{
 };
 
 use kennel_core::{
-    Draft, Overview, ProjectId,
+    Draft, Overview, ProjectId, ProjectState,
     detect::Suggestion,
     testing::{HOME, demo_overview, port},
+    traits::Stop,
 };
 use slint::{
     ComponentHandle as _, LogicalPosition, PhysicalSize, PlatformError, SharedString,
@@ -20,7 +21,7 @@ use slint::{
     },
 };
 
-use super::screen::Screen;
+use super::{screen::Screen, state::State};
 use crate::messages::{Event, Outcome, Request, Task};
 
 /// A platform with one window that lives only in memory. Every test has its own thread and so its own.
@@ -94,6 +95,12 @@ impl Person {
         window.dispatch_event(WindowEvent::PointerMoved { position });
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
         window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.looks();
+    }
+
+    /// The window system hands over this key, so it can't be struck here.
+    fn escapes(&self) {
+        self.screen.did(State::escape);
         self.looks();
     }
 
@@ -199,4 +206,48 @@ fn a_click_on_a_row_opens_it_and_scrolls_it_into_view() {
     // The row moved up and is still there, and a click on it closes it.
     person.clicks(450.0, 125.0);
     assert_eq!(person.asked_for(), [Request::FollowLog(None)]);
+}
+
+#[test]
+fn the_focus_goes_to_the_row_when_its_button_vanishes() {
+    let person = Person::at(demo_overview());
+    let ledgerly = ProjectId::from_name("Ledgerly");
+    // The search box, Add a folder, the row, Open, Sleep, Stop.
+    for _ in 0..6 {
+        person.presses(Key::Tab);
+    }
+    person.presses(Key::Return);
+    let stop = Task::Stop { id: ledgerly.clone(), how: Stop::Gently };
+    assert_eq!(person.asked_for(), [Request::Do(stop.clone())]);
+    let mut overview = demo_overview();
+    overview.projects[0].state = ProjectState::Off;
+    person.hears(Event::Looked(Box::new(overview)));
+    person.hears(Event::Ended(stop, Outcome::Done(None)));
+    person.presses(" ");
+    assert_eq!(person.asked_for(), [Request::FollowLog(Some(ledgerly))]);
+}
+
+#[test]
+fn the_focus_goes_back_where_it_was_when_the_form_closes() {
+    let person = Person::at(demo_overview());
+    person.presses(Key::Tab);
+    person.presses(Key::Tab);
+    person.presses(Key::Return);
+    assert!(person.screen.app.get_form().open);
+    person.escapes();
+    assert!(!person.screen.app.get_form().open);
+    person.presses(Key::Return);
+    assert!(person.screen.app.get_form().open, "the focus is on Add a folder again");
+    person.escapes();
+
+    // From Add a folder over the nine stops of the projects and Stop both to the first dev server.
+    for _ in 0..11 {
+        person.presses(Key::Tab);
+    }
+    person.presses(Key::Return);
+    assert_eq!(person.screen.app.get_form().title, "Save as project");
+    person.escapes();
+    person.presses(Key::Tab);
+    person.presses(Key::Return);
+    assert_eq!(person.screen.app.get_form().title, "Save as project");
 }

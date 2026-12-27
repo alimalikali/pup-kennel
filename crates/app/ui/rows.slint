@@ -1,23 +1,32 @@
 import { Action, Entry, Opened, Tone } from "data.slint";
 import { FocusRing, PushButton, Tag, Weight } from "parts.slint";
-import { Reveal, Theme } from "theme.slint";
+import { Return, Reveal, Theme } from "theme.slint";
+
+// One of the buttons of a project or a dev server.
+component ActionButton inherits PushButton {
+    in property <Action> action;
+    callback act(action: Action, by-keyboard: bool);
+    clicked => { root.act(root.action, root.has-focus); }
+}
 
 // The buttons of a project or a dev server.
 export component Actions inherits HorizontalLayout {
     in property <Entry> entry;
     in property <bool> on-board;
-    callback act(Action);
+    callback act(action: Action, by-keyboard: bool);
+
+    property <bool> enabled: !root.entry.busy;
 
     alignment: end;
     spacing: 8px;
 
-    if root.entry.can-start: PushButton { text: "Start"; weight: Weight.go; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.start); } }
-    if root.entry.can-wake: PushButton { text: "Wake"; weight: Weight.wake; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.wake); } }
-    if root.entry.can-open: PushButton { text: "Open"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.open); } }
-    if root.entry.can-sleep: PushButton { text: "Sleep"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.sleep); } }
-    if root.entry.can-edit: PushButton { text: "Edit"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.edit); } }
-    if root.entry.can-save: PushButton { text: "Save as project"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.save); } }
-    if root.entry.can-stop: PushButton { text: "Stop"; on-board: root.on-board; enabled: !root.entry.busy; clicked => { root.act(Action.stop); } }
+    if root.entry.can-start: ActionButton { text: "Start"; action: Action.start; weight: Weight.go; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-wake: ActionButton { text: "Wake"; action: Action.wake; weight: Weight.wake; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-open: ActionButton { text: "Open"; action: Action.open; on-board: root.on-board; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-sleep: ActionButton { text: "Sleep"; action: Action.sleep; on-board: root.on-board; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-edit: ActionButton { text: "Edit"; action: Action.edit; on-board: root.on-board; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-save: ActionButton { text: "Save as project"; action: Action.save; on-board: root.on-board; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
+    if root.entry.can-stop: ActionButton { text: "Stop"; action: Action.stop; on-board: root.on-board; enabled: root.enabled; act(action, by-keyboard) => { root.act(action, by-keyboard); } }
 }
 
 // Two texts that read as one. The first one is brighter or coloured.
@@ -96,15 +105,15 @@ export component EntryLine inherits Rectangle {
         y: 5px;
         width: parent.width + 12px;
         height: 47px;
-        enabled: root.opens;
         focus-on-click: false;
-        accessible-role: button;
+        focus-on-tab-navigation: root.opens;
+        accessible-role: list-item;
         accessible-label: root.entry.name + ", " + root.entry.lead + root.entry.rest;
-        accessible-expandable: true;
+        accessible-expandable: root.opens;
         accessible-expanded: root.is-open;
         accessible-action-default => { root.toggled(); }
         key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
+            if (root.opens && (event.text == Key.Return || event.text == " ")) {
                 root.toggled();
                 return accept;
             }
@@ -113,6 +122,12 @@ export component EntryLine inherits Rectangle {
         changed has-focus => {
             if (self.has-focus) {
                 Reveal.show(root.absolute-position.y, root.height);
+            }
+        }
+        property <int> returns: Return.count;
+        changed returns => {
+            if (Return.place == root.entry.key) {
+                self.focus();
             }
         }
         if scope.has-focus: FocusRing { }
@@ -182,7 +197,14 @@ export component EntryLine inherits Rectangle {
             alignment: center;
             Actions {
                 entry: root.entry;
-                act(action) => { root.act(action); }
+                act(action, by-keyboard) => {
+                    Return.place = by-keyboard ? root.entry.key : "";
+                    // The button is off from now on or gone soon, and the row is not.
+                    if (by-keyboard && action != Action.open) {
+                        scope.focus();
+                    }
+                    root.act(action);
+                }
             }
         }
     }
@@ -193,6 +215,15 @@ export component OpenedPart inherits VerticalLayout {
     in property <Opened> opened;
     in property <bool> narrow;
     callback act(Action);
+
+    // The button is off or covered from now on, so the focus goes to the row.
+    function pressed(action: Action, by-keyboard: bool) {
+        Return.place = by-keyboard ? root.opened.key : "";
+        if (by-keyboard) {
+            Return.go();
+        }
+        root.act(action);
+    }
 
     // Opened at the lower edge of the window, it would be out of sight.
     init => { Reveal.show(root.absolute-position.y - 57px, root.height + 57px); }
@@ -246,11 +277,11 @@ export component OpenedPart inherits VerticalLayout {
         HorizontalLayout {
             x: -15px;
             alignment: start;
-            if root.opened.can-restart: PushButton { text: "Restart"; weight: Weight.quiet; enabled: !root.opened.busy; clicked => { root.act(Action.restart); } }
-            if root.opened.can-force-stop: PushButton { text: "Force stop"; weight: Weight.quiet; enabled: !root.opened.busy; clicked => { root.act(Action.force-stop); } }
-            if root.opened.can-edit: PushButton { text: "Edit"; weight: Weight.quiet; enabled: !root.opened.busy; clicked => { root.act(Action.edit); } }
-            if root.opened.can-open-folder: PushButton { text: "Open folder"; weight: Weight.quiet; clicked => { root.act(Action.open-folder); } }
-            if root.opened.can-open-log: PushButton { text: "Open log"; weight: Weight.quiet; clicked => { root.act(Action.open-log); } }
+            if root.opened.can-restart: ActionButton { text: "Restart"; action: Action.restart; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-force-stop: ActionButton { text: "Force stop"; action: Action.force-stop; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-edit: ActionButton { text: "Edit"; action: Action.edit; weight: Weight.quiet; enabled: !root.opened.busy; act(action, by-keyboard) => { root.pressed(action, by-keyboard); } }
+            if root.opened.can-open-folder: ActionButton { text: "Open folder"; action: Action.open-folder; weight: Weight.quiet; act(action, by-keyboard) => { root.pressed(action, false); } }
+            if root.opened.can-open-log: ActionButton { text: "Open log"; action: Action.open-log; weight: Weight.quiet; act(action, by-keyboard) => { root.pressed(action, false); } }
         }
     }
 }
