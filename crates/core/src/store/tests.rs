@@ -286,7 +286,7 @@ fn a_removed_project_is_gone_and_its_folder_stays() {
     let store = laptop.store();
     let project = store.add(laptop.draft("Ledgerly")).unwrap();
     assert_eq!(store.remove(&project.id).unwrap(), project);
-    assert!(store.load().unwrap().projects.is_empty());
+    assert_eq!(store.load().unwrap(), Saved::default());
     assert!(project.dir.is_dir());
     assert!(matches!(store.remove(&project.id), Err(StoreError::Unknown(id)) if id == project.id));
 }

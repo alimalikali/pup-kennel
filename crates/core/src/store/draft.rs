@@ -13,7 +13,7 @@ use crate::{Draft, Project, words};
 /// `others` are the projects that must have another name. `kept` is the folder that the project has
 /// already: it may be gone, so that people can still rename such a project.
 pub(super) fn check<'a>(
-    draft: Draft,
+    draft: &Draft,
     mut others: impl Iterator<Item = &'a Project>,
     kept: Option<&Path>,
 ) -> Result<Draft, DraftProblem> {
@@ -47,7 +47,13 @@ pub(super) fn check<'a>(
     if !dir.is_absolute() || !(dir.is_dir() || kept == Some(&dir)) {
         return Err(DraftProblem::NoFolder(dir));
     }
-    Ok(Draft { name, command: command.to_owned(), dir, ..draft })
+    Ok(Draft {
+        name,
+        dir,
+        command: command.to_owned(),
+        port: draft.port,
+        auto_sleep_minutes: draft.auto_sleep_minutes,
+    })
 }
 
 /// The folder without `~` at the start and without a slash at the end.
