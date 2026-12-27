@@ -1,5 +1,7 @@
 //! The real program, for everything that needs no systemd. `tests/e2e` tries the rest.
 
+#![allow(clippy::unwrap_used, reason = "these are tests")]
+
 use std::{
     fs,
     net::TcpListener,
@@ -62,13 +64,13 @@ fn saves_changes_and_removes_a_project() {
     let saved = "Saved shop\n  Folder   ~/shop\n  Command  npm run dev\n  Port     3100\n";
     assert_eq!(added.out, format!("{saved}To start it, run: kennel start shop\n"));
 
-    let changes = ["edit", "shop", "--name", "Shop API", "--port", "none", "--auto-sleep", "30"];
-    let changed = desk.kennel(&changes);
-    assert_eq!(changed.code, Some(0), "{}", changed.err);
+    let options = ["--name", "Shop API", "--port", "none", "--auto-sleep", "30"];
+    let edited = desk.kennel(&[&["edit", "shop"], &options[..]].concat());
+    assert_eq!(edited.code, Some(0), "{}", edited.err);
     assert!(
-        changed.out.ends_with("  Port     none\n  Sleeps   after 30 min without visitors\n"),
+        edited.out.ends_with("  Port     none\n  Sleeps   after 30 min without visitors\n"),
         "{}",
-        changed.out
+        edited.out
     );
     let file = fs::read_to_string(desk.home().join(".config/pup-kennel/projects.toml")).unwrap();
     assert!(file.contains("name = \"Shop API\"") && file.contains("auto_sleep_minutes = 30"), "{file}");
