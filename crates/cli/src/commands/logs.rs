@@ -2,7 +2,6 @@
 
 use std::{
     io::{self, Write},
-    thread,
     time::Duration,
 };
 
@@ -12,7 +11,7 @@ use kennel_runner::LogFollower;
 use super::{find, show::look_at};
 use crate::{
     exit::Failure,
-    output::page::{Page, write},
+    output::page::{Page, wait, write},
     wiring::Parts,
 };
 
@@ -51,11 +50,8 @@ fn note(text: &str) {
 fn follow_log(parts: &Parts, project: &Project, lines: usize) -> Result<(), Failure> {
     let unreadable = |source| SupervisorError::File { path: parts.supervisor.log_path(&project.id), source };
     let (mut follower, mut lines) = LogFollower::new(&parts.paths, &project.id, lines).map_err(unreadable)?;
-    loop {
-        if !lines.is_empty() && !write(&(lines.join("\n") + "\n"))? {
-            return Ok(());
-        }
-        thread::sleep(BETWEEN_LOOKS);
+    while (lines.is_empty() || write(&(lines.join("\n") + "\n"))?) && wait(BETWEEN_LOOKS) {
         lines = follower.new_lines().map_err(unreadable)?;
     }
+    Ok(())
 }

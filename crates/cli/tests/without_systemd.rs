@@ -8,6 +8,8 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
@@ -228,6 +230,21 @@ fn completions_need_no_session() {
         assert!(output.status.success() && script.contains("leftovers"), "{shell}");
         assert!(!script.contains("watch"), "{shell} offers a command that the help leaves out");
     }
+}
+
+#[test]
+fn stops_following_a_project_when_nobody_reads_any_more() {
+    let desk = Desk::new();
+    desk.kennel(&["add"]);
+    let mut command = desk.command(KENNEL);
+    let mut following = command.args(["logs", "shop", "--follow"]).stdout(Stdio::piped()).spawn().unwrap();
+    drop(following.stdout.take());
+    let end = Instant::now() + Duration::from_secs(10);
+    while following.try_wait().unwrap().is_none() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = following.kill();
+    assert!(following.wait().unwrap().success(), "it waited for the project to print something");
 }
 
 #[test]

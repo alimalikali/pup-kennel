@@ -3,9 +3,13 @@
 use std::{
     env,
     io::{self, ErrorKind, IsTerminal, Write},
+    time::Duration,
 };
 
-use rustix::termios::tcgetwinsize;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    termios::tcgetwinsize,
+};
 
 use crate::exit::{Exit, Failure};
 
@@ -17,6 +21,13 @@ pub fn write(text: &str) -> Result<bool, Failure> {
         Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(false),
         Err(error) => Err(Failure::new(Exit::Failed, format!("Could not write the answer: {error}"))),
     }
+}
+
+/// Wait before writing again. `false` as soon as nobody reads any more.
+pub fn wait(time: Duration) -> bool {
+    let (stdout, time) = (io::stdout(), Timespec::try_from(time).ok());
+    // Linux says without being asked that the reader left.
+    !matches!(poll(&mut [PollFd::new(&stdout, PollFlags::empty())], time.as_ref()), Ok(1..))
 }
 
 /// What the place that shows the text can do.
