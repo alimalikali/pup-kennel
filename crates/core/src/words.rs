@@ -40,6 +40,18 @@ fn short(number: f64) -> String {
     if tenths >= 10.0 || tenths.fract() == 0.0 { format!("{number:.0}") } else { format!("{tenths:.1}") }
 }
 
+/// Bytes per second for people: `0 KB/s`, `80 KB/s`, `1.2 MB/s`. Anything above 0 but below 1 KB is `<1 KB/s`.
+pub fn rate(bytes_per_second: u64) -> String {
+    const KB: u64 = 1 << 10;
+    match (bytes_per_second, bytes_per_second.saturating_add(KB / 2) / KB) {
+        (0, _) => "0 KB/s".to_owned(),
+        (_, 0) => "<1 KB/s".to_owned(),
+        (_, kilobytes @ 1..1000) => format!("{kilobytes} KB/s"),
+        _ if bytes_per_second < 1000 * MB => format!("{} MB/s", short(bytes_per_second as f64 / MB as f64)),
+        _ => format!("{} GB/s", short(bytes_per_second as f64 / GB as f64)),
+    }
+}
+
 /// A length of time with at most two units: `45 s`, `12 min`, `2 h 10 min`, `1 day 3 h`, `3 days`.
 pub fn duration(time: Duration) -> String {
     let seconds = time.as_secs();
@@ -127,6 +139,21 @@ mod tests {
             (u64::MAX, "16777216 TB"),
         ] {
             assert_eq!(bytes(number), text, "{number}");
+        }
+    }
+
+    #[test]
+    fn writes_speeds() {
+        for (number, text) in [
+            (0, "0 KB/s"),
+            (200, "<1 KB/s"),
+            (80 * 1024, "80 KB/s"),
+            (1000 * 1024, "1 MB/s"),
+            (1_258_291, "1.2 MB/s"),
+            (48 * MB, "48 MB/s"),
+            (3 * GB / 2, "1.5 GB/s"),
+        ] {
+            assert_eq!(rate(number), text, "{number}");
         }
     }
 
