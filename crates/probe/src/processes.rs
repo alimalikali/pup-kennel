@@ -32,7 +32,6 @@ pub struct ProcessTable {
     /// How many more `stat` files may stay open.
     room: usize,
     most_open: usize,
-    cores: u16,
     path: String,
     line: Vec<u8>,
     space: Vec<u8>,
@@ -50,7 +49,7 @@ struct Row {
 }
 
 impl ProcessTable {
-    pub fn new(proc: &Path, cores: u16) -> io::Result<Self> {
+    pub fn new(proc: &Path) -> io::Result<Self> {
         // A laptop allows 1024 open files per program, and Kennel needs some for other things.
         let limit = getrlimit(Resource::Nofile).current.unwrap_or(4096).min(16_384) as usize;
         Ok(Self {
@@ -58,7 +57,6 @@ impl ProcessTable {
             rows: Vec::new(),
             room: 0,
             most_open: limit / 2,
-            cores,
             path: String::new(),
             line: vec![0; 4096],
             space: Vec::new(),
@@ -68,7 +66,12 @@ impl ProcessTable {
 
     /// Bring the list up to date. `elapsed` is the time since the rates were last taken. Without it,
     /// the rates stay as they are.
-    pub fn refresh(&mut self, processes: &mut Vec<Process>, elapsed: Option<Duration>) -> io::Result<()> {
+    pub fn refresh(
+        &mut self,
+        processes: &mut Vec<Process>,
+        cores: u16,
+        elapsed: Option<Duration>,
+    ) -> io::Result<()> {
         let mut pids = mem::take(&mut self.pids);
         list_numbers(&self.proc, &mut self.space, &mut pids)?;
         self.room = self.most_open.saturating_sub(self.rows.iter().filter(|row| row.stat.is_some()).count());
@@ -80,7 +83,7 @@ impl ProcessTable {
             while known.next_if(|(process, _)| process.key.pid < pid).is_some() {}
             let entry = known
                 .next_if(|(process, _)| process.key.pid == pid)
-                .and_then(|(process, row)| self.update(process, row, elapsed))
+                .and_then(|(process, row)| self.update(process, row, cores, elapsed))
                 .or_else(|| self.first_sight(pid));
             if let Some((process, row)) = entry {
                 processes.push(process);
@@ -96,6 +99,7 @@ impl ProcessTable {
         &mut self,
         mut process: Process,
         mut row: Row,
+        cores: u16,
         elapsed: Option<Duration>,
     ) -> Option<(Process, Row)> {
         let pid = process.key.pid;
@@ -114,7 +118,7 @@ impl ProcessTable {
         if let Some(elapsed) = elapsed {
             let ticks = stat.cpu_ticks.saturating_sub(row.cpu_ticks);
             let seconds = ticks as f32 / clock_ticks_per_second() as f32;
-            let most = 100.0 * f32::from(self.cores);
+            let most = 100.0 * f32::from(cores);
             process.cpu = (100.0 * seconds / elapsed.as_secs_f32()).min(most);
             row.cpu_ticks = stat.cpu_ticks;
         }
@@ -224,7 +228,7 @@ mod tests {
         }
 
         fn table(&self) -> ProcessTable {
-            ProcessTable::new(self.0.path(), 4).unwrap()
+            ProcessTable::new(self.0.path()).unwrap()
         }
     }
 
@@ -237,7 +241,7 @@ mod tests {
         fs::create_dir(proc.0.path().join("sys")).unwrap();
         fs::create_dir(proc.0.path().join("99")).unwrap();
         let mut processes = Vec::new();
-        proc.table().refresh(&mut processes, None).unwrap();
+        proc.table().refresh(&mut processes, 4, None).unwrap();
         assert_eq!(processes.iter().map(|process| process.key.pid).collect::<Vec<_>>(), [8, 70, 1234]);
         assert_eq!(processes[0].uid, rustix::process::getuid().as_raw());
     }
@@ -248,10 +252,10 @@ mod tests {
         proc.set(8, b"sh", 5, 0, 0);
         proc.set(9, b"bad\xff\x1b[31m", 5, 0, 0);
         let (mut table, mut processes) = (proc.table(), Vec::new());
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         assert_eq!(&*processes[1].name, "bad\u{fffd}\u{fffd}[31m");
         proc.set(8, b"node", 5, 0, 0);
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         assert_eq!(&*processes[0].name, "node");
     }
 
@@ -261,25 +265,25 @@ mod tests {
         let proc = Proc::new();
         proc.set(8, b"node", 5, 1000, 0);
         let (mut table, mut processes) = (proc.table(), Vec::new());
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         assert_eq!(processes[0].cpu, 0.0);
 
         proc.set(8, b"node", 5, 1000 + ticks, 0);
         proc.set(9, b"new", 5, 5000, 0);
-        table.refresh(&mut processes, Some(Duration::from_secs(2))).unwrap();
+        table.refresh(&mut processes, 4, Some(Duration::from_secs(2))).unwrap();
         assert_eq!((processes[0].cpu, processes[1].cpu), (50.0, 0.0));
 
         proc.set(8, b"node", 5, 1000 + 2 * ticks, 0);
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         assert_eq!(processes[0].cpu, 50.0, "too soon for a new rate");
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!(processes[0].cpu, 100.0);
 
         proc.set(8, b"node", 5, 900_000, 0);
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!(processes[0].cpu, 400.0, "never more than all cores");
         proc.set(8, b"node", 5, 3, 0);
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!(processes[0].cpu, 0.0, "never negative");
     }
 
@@ -288,14 +292,14 @@ mod tests {
         let proc = Proc::new();
         proc.set(8, b"node", 5, 1000, 0);
         let (mut table, mut processes) = (proc.table(), Vec::new());
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         proc.set(8, b"vite", 77, 9000, 0);
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!(processes[0].key, ProcessKey { pid: 8, start_ticks: 77 });
         assert_eq!((&*processes[0].name, processes[0].cpu), ("vite", 0.0));
 
         fs::remove_dir_all(proc.0.path().join("8")).unwrap();
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!(processes, []);
     }
 
@@ -307,15 +311,15 @@ mod tests {
         proc.set(8, b"node", 5, 0, 10 * step);
         proc.set_memory(8, 1000, 300);
         let (mut table, mut processes) = (proc.table(), Vec::new());
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         assert_eq!((processes[0].resident, processes[0].shared), (1000 * page, 300 * page));
 
         proc.set_memory(8, 2000, 400);
         proc.set(8, b"node", 5, 0, 11 * step);
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!(processes[0].resident, 1000 * page, "1 MB more is not worth a look");
         proc.set(8, b"node", 5, 0, 9 * step - 1);
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!((processes[0].resident, processes[0].shared), (2000 * page, 400 * page));
     }
 
@@ -327,10 +331,10 @@ mod tests {
         }
         let (mut table, mut processes) = (proc.table(), Vec::new());
         table.most_open = 2;
-        table.refresh(&mut processes, None).unwrap();
+        table.refresh(&mut processes, 4, None).unwrap();
         assert_eq!(table.rows.iter().filter(|row| row.stat.is_some()).count(), 2);
         proc.set(5, b"last", 5, 0, 0);
-        table.refresh(&mut processes, SECOND).unwrap();
+        table.refresh(&mut processes, 4, SECOND).unwrap();
         assert_eq!((processes.len(), &*processes[4].name), (5, "last"));
     }
 }

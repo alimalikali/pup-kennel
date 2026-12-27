@@ -4,11 +4,19 @@ use std::{
     net::{TcpListener, TcpStream},
     os::fd::OwnedFd,
     process::{Child, Command, Stdio},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime},
 };
 
 use kennel_core::{Agent, Listener, Port, ProcessKey, traits::Probe};
 use kennel_probe::{KernelProbe, current_uid};
+
+/// Tests take turns. A child that another test is just starting shares all open sockets for a moment, and
+/// would show up as their holder.
+fn turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// A child that ends with the test.
 struct Helper(Child);
@@ -46,6 +54,7 @@ fn key(probe: &KernelProbe, pid: u32) -> ProcessKey {
 
 #[test]
 fn sees_this_process() {
+    let _turn = turn();
     let probe = look();
     let processes = &probe.snapshot().processes;
     assert!(processes.is_sorted_by_key(|process| process.key.pid));
@@ -58,7 +67,19 @@ fn sees_this_process() {
 }
 
 #[test]
+fn sees_the_laptop_as_a_whole() {
+    let _turn = turn();
+    let probe = look();
+    let machine = &probe.snapshot().machine;
+    assert!(machine.cores > 0 && machine.cpu == 0.0);
+    assert!(machine.memory.used > 0 && machine.memory.used < machine.memory.total, "{machine:?}");
+    assert!(machine.disk.used > 0 && machine.disk.used < machine.disk.total, "{machine:?}");
+    assert!(machine.swap.used <= machine.swap.total);
+}
+
+#[test]
 fn processor_use_is_measured_between_two_looks() {
+    let _turn = turn();
     let busy = Helper::start(Command::new("sh").args(["-c", "while :; do :; done"]));
     let mut probe = look();
     assert_eq!(probe.snapshot().process(busy.0.id()).unwrap().cpu, 0.0);
@@ -72,6 +93,7 @@ fn processor_use_is_measured_between_two_looks() {
 
 #[test]
 fn finds_a_listener_and_its_holder() {
+    let _turn = turn();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let probe = look();
     let [found] = &find(&probe, port_of(&listener))[..] else { panic!("not one listener") };
@@ -83,6 +105,7 @@ fn finds_a_listener_and_its_holder() {
 
 #[test]
 fn finds_a_listener_on_ipv6() {
+    let _turn = turn();
     let Ok(listener) = TcpListener::bind("[::1]:0") else {
         println!("skipped: this machine has no IPv6");
         return;
@@ -97,6 +120,7 @@ fn finds_a_listener_on_ipv6() {
 
 #[test]
 fn a_shared_listener_has_two_holders() {
+    let _turn = turn();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let shared = OwnedFd::from(listener.try_clone().unwrap());
     let child = Helper::start(Command::new("sleep").arg("60").stdin(Stdio::from(shared)));
@@ -110,6 +134,7 @@ fn a_shared_listener_has_two_holders() {
 
 #[test]
 fn counts_visitors_but_not_their_own_end() {
+    let _turn = turn();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
     let ports = [port_of(&listener), port_of(&quiet)];
@@ -130,6 +155,7 @@ fn counts_visitors_but_not_their_own_end() {
 
 #[test]
 fn details_hold_the_mark_of_an_ai_tool_and_nothing_else_of_the_environment() {
+    let _turn = turn();
     let folder = tempfile::TempDir::new().unwrap();
     let child = Helper::start(
         Command::new("sleep")

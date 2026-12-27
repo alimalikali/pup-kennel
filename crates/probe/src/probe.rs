@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    env,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -16,7 +17,9 @@ use crate::{
     current_uid,
     details::Details,
     holders::Holders,
+    machine::MachineReader,
     processes::ProcessTable,
+    sensors::Sensors,
     sock_diag::{CONNECTED, LISTENING, Socket},
     sockets::Sockets,
 };
@@ -24,15 +27,24 @@ use crate::{
 /// The kernel counts processor time in steps of 10 ms, so a rate over less time than this says little.
 const SHORTEST_RATE: Duration = Duration::from_millis(100);
 
-/// Where the kernel shows its files. Tests put folders of their own in these places.
+/// How long the first refresh waits for the temperature, so that the first picture can show it.
+const FIRST_WAIT: Duration = Duration::from_millis(5);
+
+/// Where the kernel shows its files, and the user's home. Tests put folders of their own in these places.
 struct Roots {
     proc: PathBuf,
-    cgroup: PathBuf,
+    sys: PathBuf,
+    home: PathBuf,
 }
+
+const PROCESSES: &str = "the list of processes";
+const MACHINE: &str = "memory and processor use";
 
 /// Sees everything on this laptop that a normal user may see.
 pub struct KernelProbe {
     snapshot: Snapshot,
+    machine: MachineReader,
+    sensors: Sensors,
     processes: ProcessTable,
     sockets: RefCell<Sockets>,
     cgroups: Cgroups,
@@ -44,11 +56,12 @@ pub struct KernelProbe {
 impl KernelProbe {
     /// Get ready to look. Reads nothing yet.
     pub fn new() -> Result<Self, ProbeError> {
-        Self::with_roots(&Roots { proc: "/proc".into(), cgroup: "/sys/fs/cgroup".into() })
+        let home = env::var_os("HOME").unwrap_or_else(|| "/".into()).into();
+        Self::with_roots(Roots { proc: "/proc".into(), sys: "/sys".into(), home })
     }
 
-    fn with_roots(roots: &Roots) -> Result<Self, ProbeError> {
-        let failed = |source| ProbeError { what: "the list of processes", source };
+    fn with_roots(roots: Roots) -> Result<Self, ProbeError> {
+        let failed = |source| ProbeError { what: PROCESSES, source };
         let snapshot = Snapshot {
             taken_at: SystemTime::now(),
             machine: Machine::default(),
@@ -57,9 +70,12 @@ impl KernelProbe {
         };
         Ok(Self {
             snapshot,
-            processes: ProcessTable::new(&roots.proc, 4).map_err(failed)?,
+            machine: MachineReader::new(&roots.proc, &roots.sys, roots.home)
+                .map_err(|source| ProbeError { what: MACHINE, source })?,
+            sensors: Sensors::new(&roots.sys),
+            processes: ProcessTable::new(&roots.proc).map_err(failed)?,
             sockets: RefCell::new(Sockets::new(&roots.proc).map_err(failed)?),
-            cgroups: Cgroups::new(&roots.cgroup),
+            cgroups: Cgroups::new(&roots.sys.join("fs/cgroup")),
             holders: Holders::new(&roots.proc, current_uid()).map_err(failed)?,
             details: RefCell::new(Details::new(&roots.proc).map_err(failed)?),
             rated_at: None,
@@ -98,15 +114,23 @@ fn listener(socket: &Socket) -> Option<Listener> {
 impl Probe for KernelProbe {
     fn refresh(&mut self) -> Result<(), ProbeError> {
         let now = Instant::now();
+        let is_first = self.rated_at.is_none();
         let elapsed = self.rated_at.map(|before| now - before).filter(|time| *time >= SHORTEST_RATE);
-        if elapsed.is_some() || self.rated_at.is_none() {
+        if is_first || elapsed.is_some() {
             self.rated_at = Some(now);
         }
+        self.sensors.ask();
+        let Snapshot { machine, processes, .. } = &mut self.snapshot;
+        self.machine.refresh(machine, elapsed).map_err(|source| ProbeError { what: MACHINE, source })?;
         self.processes
-            .refresh(&mut self.snapshot.processes, elapsed)
-            .map_err(|source| ProbeError { what: "the list of processes", source })?;
-        self.details.get_mut().keep_only(&self.snapshot.processes);
+            .refresh(processes, machine.cores, elapsed)
+            .map_err(|source| ProbeError { what: PROCESSES, source })?;
+        self.details.get_mut().keep_only(processes);
         self.read_listeners()?;
+        let patience = if is_first { FIRST_WAIT.saturating_sub(now.elapsed()) } else { Duration::ZERO };
+        self.sensors.collect(patience);
+        self.snapshot.machine.temperature = self.sensors.temperature;
+        self.snapshot.machine.battery = self.sensors.battery;
         self.snapshot.taken_at = SystemTime::now();
         Ok(())
     }
@@ -131,5 +155,39 @@ impl Probe for KernelProbe {
             }
         }
         Ok(visitors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::tree;
+
+    #[test]
+    fn says_what_is_missing() {
+        let roots = |proc: &tempfile::TempDir| Roots {
+            proc: proc.path().into(),
+            sys: "/nowhere".into(),
+            home: "/nowhere".into(),
+        };
+        let error = KernelProbe::with_roots(roots(&tree(&[]))).err().unwrap().to_string();
+        assert!(error.starts_with("Could not read memory and processor use from the kernel"), "{error}");
+        let error = KernelProbe::with_roots(Roots { proc: "/nowhere".into(), ..roots(&tree(&[])) }).err();
+        assert!(error.is_some());
+    }
+
+    #[test]
+    fn works_without_everything_that_a_laptop_may_lack() {
+        let proc = tree(&[
+            ("stat", "cpu 1 0 0 1\ncpu0 1 0 0 1\nintr 0\n"),
+            ("meminfo", "MemTotal: 10 kB\nMemAvailable: 4 kB\n"),
+            ("8/stat", "8 (node) S 1 8 8 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0 0\n"),
+        ]);
+        let roots = Roots { proc: proc.path().into(), sys: "/nowhere".into(), home: "/nowhere".into() };
+        let mut probe = KernelProbe::with_roots(roots).unwrap();
+        probe.refresh().unwrap();
+        let Snapshot { machine, processes, .. } = probe.snapshot();
+        assert_eq!((machine.cores, machine.memory.used, processes.len()), (1, 6 << 10, 1));
+        assert_eq!((machine.temperature, machine.battery), (None, None));
     }
 }

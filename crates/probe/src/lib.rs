@@ -5,10 +5,14 @@ mod agent;
 mod cgroups;
 mod details;
 mod files;
+#[cfg(test)]
+mod fixture;
 mod holders;
+mod machine;
 mod net_files;
 mod probe;
 mod processes;
+mod sensors;
 mod sock_diag;
 mod sockets;
 mod stat;
