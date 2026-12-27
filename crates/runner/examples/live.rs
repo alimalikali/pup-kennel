@@ -234,6 +234,12 @@ fn doctor(desk: &Desk) {
         !checks.iter().any(|check| check.verdict == Verdict::Missing),
         "nothing that Kennel needs is missing",
     );
+    // An app that stays open may ask again and again.
+    let threads = || fs::read_dir("/proc/self/task").unwrap().count();
+    let before = threads();
+    kennel_runner::checks(&desk.paths);
+    let ended = soon(|| threads() <= before);
+    check(ended, format!("asking again leaves no threads behind: {before}, then {}", threads()));
 }
 
 fn command_and_environment(desk: &Desk) {

@@ -223,6 +223,14 @@ impl Bus {
     }
 }
 
+impl Drop for Bus {
+    /// The thread that listens holds the connection too. It ends when the connection is closed.
+    fn drop(&mut self) {
+        // One that can't even be closed is lost already.
+        let _ = block_on(self.connection.clone().close());
+    }
+}
+
 /// Connect, and ask systemd to tell when a job is finished.
 async fn open(session: &Path) -> Result<(Connection, MessageStream), zbus::Error> {
     // The address in the environment comes second: a program that runs in a session of its own may have
