@@ -76,6 +76,15 @@ export struct FormView {
     cursor-moves: int,
 }
 
+// Something that did not work. Without a message there is none.
+export struct Trouble {
+    message: string,
+    // The last lines of the output.
+    output: string,
+    // The name of the way out, if there is one.
+    offer: string,
+}
+
 // A number about the laptop.
 export struct Reading {
     name: string,

@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use kennel_core::testing::HOME;
+use kennel_core::{
+    ProjectId,
+    testing::{HOME, port},
+};
 use slint::{
     ComponentHandle as _, PhysicalSize, PlatformError,
     platform::{
@@ -20,9 +23,13 @@ use slint::{
 
 use super::{
     laptop::{Data, Laptop},
-    worker::suggestion,
+    worker::{failure, suggestion},
 };
-use crate::{messages::Event, ui::Action, window::Screen};
+use crate::{
+    messages::{Event, Outcome, Task},
+    ui::Action,
+    window::Screen,
+};
 
 /// What to draw, from the arguments.
 #[derive(Debug, Default)]
@@ -126,6 +133,16 @@ fn show(screen: &Screen, thing: &str) -> Result<(), String> {
         "remove" => {
             screen.app.invoke_act_on_project("ledgerly".into(), Action::Edit);
             screen.app.invoke_remove_project();
+        }
+        "failed" => {
+            let id = ProjectId::from_name("PayrollX server");
+            screen.hear(Event::Ended(Task::Start { id: id.clone(), take_port: false }, failure(&id)));
+            screen.draw();
+        }
+        "done" => {
+            let task = Task::ClosePort { port: port(3000), sure: false };
+            screen.hear(Event::Ended(task, Outcome::Done(Some("Port 3000 is free".into()))));
+            screen.draw();
         }
         "search" => {
             screen.app.invoke_focus_search();

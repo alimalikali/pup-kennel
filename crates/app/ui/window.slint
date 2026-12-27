@@ -1,13 +1,14 @@
-import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone } from "data.slint";
+import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone, Trouble } from "data.slint";
 import { ProjectForm } from "form.slint";
 import { MemoryBar, Ports, Readings } from "page.slint";
+import { Notices } from "notices.slint";
 import { Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine } from "rows.slint";
 import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
 import { Theme } from "theme.slint";
 
-export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone }
+export { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, PortItem, Reading, Share, Theme, Tone, Trouble }
 
 export component AppWindow inherits Window {
     in property <string> headline;
@@ -25,6 +26,10 @@ export component AppWindow inherits Window {
     out property <string> typed: search.typed;
     in property <[Found]> answers;
     in property <int> selected-answer;
+
+    in property <string> done;
+    in property <int> done-count;
+    in property <Trouble> trouble;
 
     in property <FormView> form;
     in-out property <string> form-folder;
@@ -61,6 +66,9 @@ export component AppWindow inherits Window {
     callback select-answer(index: int);
     callback press-answer(index: int);
     callback act-on-answer(index: int, action: Action);
+    callback is-said;
+    callback take-offer;
+    callback close-trouble;
     callback type-in-form(field: Field, text: string);
     callback look-into-folder;
     callback choose-folder;
@@ -96,7 +104,8 @@ export component AppWindow inherits Window {
             padding-left: Theme.margin;
             padding-right: Theme.margin;
             padding-top: 12px;
-            padding-bottom: 24px;
+            // The bar at the bottom covers nothing for good.
+            padding-bottom: root.trouble.message == "" ? 24px : notices.height + 32px;
             alignment: start;
 
             sentence := Text {
@@ -228,6 +237,19 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    notices := Notices {
+        x: Theme.margin;
+        y: root.height - self.height - 16px;
+        width: root.page-width;
+        height: self.preferred-height;
+        done: root.done;
+        count: root.done-count;
+        trouble: root.trouble;
+        is-said => { root.is-said(); }
+        take-offer => { root.take-offer(); }
+        close => { root.close-trouble(); }
     }
 
     // Holds the keyboard focus until somebody moves it. The next stop is the search box.

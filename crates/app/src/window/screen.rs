@@ -5,14 +5,14 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc::Sender};
 use slint::{ComponentHandle as _, PlatformError, SharedString};
 
 use super::{
-    desktop,
+    desktop, fonts,
     form::Form,
     list::List,
     state::{Effect, State, View},
 };
 use crate::{
     messages::{Event, Request},
-    ui::{AppWindow, Entry, FormView, Found, MemoryPart, PortItem, Reading},
+    ui::{AppWindow, Entry, FormView, Found, MemoryPart, PortItem, Reading, Theme, Trouble},
 };
 
 /// Something people do in the window, as a change of what it knows.
@@ -119,6 +119,8 @@ impl Screen {
             memory,
             typed,
             answers,
+            done,
+            trouble,
             form,
             form_texts,
             form_commands,
@@ -141,10 +143,30 @@ impl Screen {
         }
         self.lists.answers.show(answers, |answer| answer.title.clone());
         self.app.set_selected_answer(i32::try_from(view.selected_answer).unwrap_or_default());
+        self.app.set_done(done.0.into());
+        self.app.set_done_count(done.1);
+        self.draw_trouble(trouble);
         self.draw_form(form, form_texts);
         let texts = |texts: Vec<String>| texts.into_iter().map(SharedString::from).collect();
         self.lists.form_commands.show(texts(form_commands), SharedString::clone);
         self.lists.sleep_choices.show(texts(sleep_choices), SharedString::clone);
+    }
+
+    fn draw_trouble(&self, trouble: Trouble) {
+        if !trouble.output.is_empty() {
+            self.find_code_font();
+        }
+        self.app.set_trouble(trouble);
+    }
+
+    /// Look for the font for code once it is needed, because it takes a moment.
+    fn find_code_font(&self) {
+        let theme = self.app.global::<Theme>();
+        if theme.get_code_font().is_empty()
+            && let Some(name) = fonts::monospace()
+        {
+            theme.set_code_font(name.into());
+        }
     }
 
     fn draw_form(&self, form: FormView, texts: [String; 4]) {
@@ -208,6 +230,10 @@ impl Screen {
         app.on_select_answer(on!(self, |index| |state| state.select_answer(place(index))));
         app.on_press_answer(on!(self, |index| |state| state.press_answer(place(index))));
         app.on_act_on_answer(on!(self, |index, action| |state| state.act_on_answer(place(index), action)));
+
+        app.on_is_said(on!(self, || State::is_said));
+        app.on_take_offer(on!(self, || State::take_offer));
+        app.on_close_trouble(on!(self, || State::close_trouble));
 
         app.on_add_folder(on!(self, || State::add_folder));
         app.on_type_in_form(on!(self, |line, text| |state| state.with_form(|form| form.type_in(line, &text))));

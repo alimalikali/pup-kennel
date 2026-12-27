@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use kennel_core::{Mood, Overview, ProcessKey, ProjectId, Stray, store::Settings, traits::Stop};
 
-use super::{form::Form, search::SearchBox};
+use super::{form::Form, notices::Notices, search::SearchBox};
 use crate::{
-    messages::{Event, Outcome, Pace, Request, Task},
+    messages::{Event, Offer, Outcome, Pace, Request, Task},
     present::{
         entries,
         memory::memory,
@@ -14,7 +14,7 @@ use crate::{
         readings::{History, readings},
         search::{Does, answers},
     },
-    ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, PortItem, Reading},
+    ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, PortItem, Reading, Trouble},
 };
 
 /// What the window should do after something happened.
@@ -44,6 +44,9 @@ pub struct View {
     pub typed: String,
     pub answers: Vec<Found>,
     pub selected_answer: usize,
+    /// What was done, and how often something was done.
+    pub done: (String, i32),
+    pub trouble: Trouble,
     pub form: FormView,
     /// The texts in the form, which people change themselves.
     pub form_texts: [String; 4],
@@ -64,6 +67,7 @@ pub struct State {
     settings: Settings,
     search: SearchBox,
     form: Option<Form>,
+    notices: Notices,
     /// What the worker was told last.
     pace: Option<Pace>,
 }
@@ -84,8 +88,10 @@ impl State {
         match event {
             Event::Looked(overview) => {
                 self.history.note(&overview.machine);
+                self.notices.looked(None);
                 self.overview = Some(*overview);
             }
+            Event::LookFailed(problem) => self.notices.looked(Some(&problem)),
             Event::Began(task) => {
                 if !self.running.contains(&task) {
                     self.running.push(task);
@@ -123,7 +129,13 @@ impl State {
 
     /// Somebody pressed Esc: close what is open, one thing at a time.
     pub fn escape(&mut self) -> Vec<Effect> {
-        if self.form.is_some() { self.close_form() } else { self.look_for("") }
+        if self.form.is_some() {
+            return self.close_form();
+        }
+        if self.search.typed().is_empty() {
+            return self.close_trouble();
+        }
+        self.look_for("")
     }
 
     /// Somebody wants to add a folder.
@@ -146,11 +158,42 @@ impl State {
         if let Some(place) = self.running.iter().position(|other| other == task) {
             self.running.remove(place);
         }
-        if let Some(form) = self.form.as_mut().filter(|form| form.is_waiting_for(task))
-            && form.ended(task, outcome)
-        {
+        if let Some(form) = self.form.as_mut().filter(|form| form.is_waiting_for(task)) {
+            if !form.ended(task, outcome) {
+                // The form says itself what is wrong.
+                return;
+            }
             self.form = None;
         }
+        self.notices.ended(task, outcome);
+    }
+
+    /// The text about what was done had its time.
+    pub fn is_said(&mut self) -> Vec<Effect> {
+        self.notices.is_said();
+        Vec::new()
+    }
+
+    /// Somebody takes the way out of what went wrong.
+    pub fn take_offer(&mut self) -> Vec<Effect> {
+        match self.notices.offer().cloned() {
+            Some(Offer::Instead(_, task)) => {
+                self.notices.close();
+                self.begin(task)
+            }
+            Some(Offer::Copy(command)) => self.copy(command),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn close_trouble(&mut self) -> Vec<Effect> {
+        self.notices.close();
+        Vec::new()
+    }
+
+    fn copy(&mut self, text: String) -> Vec<Effect> {
+        self.notices.say("Copied");
+        vec![Effect::Copy(text)]
     }
 
     /// Somebody pressed a button of a project.
@@ -245,7 +288,7 @@ impl State {
             Does::Type(text) => return self.look_for(&text),
             Does::Close { port, sure } => self.begin(Task::ClosePort { port, sure }),
             Does::StopServer(key) => self.begin(Task::StopStrays(vec![key])),
-            Does::Copy(command) => vec![Effect::Copy(command)],
+            Does::Copy(command) => self.copy(command),
             Does::Act(id, action) => self.act_on_project(id.as_str(), action),
         };
         self.look_for("");
@@ -273,6 +316,7 @@ impl State {
         if self.running.contains(&task) {
             return Vec::new();
         }
+        self.notices.began(&task);
         self.running.push(task.clone());
         vec![Effect::Ask(Request::Do(task))]
     }
@@ -330,6 +374,8 @@ impl State {
             typed: self.search.typed().to_owned(),
             answers: self.search.found(),
             selected_answer: self.search.selected(),
+            done: (self.notices.done().0.to_owned(), self.notices.done().1),
+            trouble: self.notices.trouble(),
             form: self.form.as_ref().map(Form::view).unwrap_or_default(),
             form_texts: [Field::Folder, Field::Name, Field::Command, Field::Port]
                 .map(|field| self.form.as_ref().map_or("", |form| form.text(field)).to_owned()),
@@ -451,6 +497,26 @@ mod tests {
         state.with_form(Form::save);
         state.hear(Event::Ended(task.clone(), Outcome::Done(None)));
         assert!(!state.view().form.open);
+    }
+
+    #[test]
+    fn takes_the_way_out_that_a_failure_offers() {
+        let mut state = state();
+        let start = |take_port| Task::Start { id: id("payrollx-server"), take_port };
+        let failed = |offer| Outcome::Failed { message: "No".into(), last_lines: Vec::new(), offer };
+        let offer = Offer::Instead("Stop debate-lab and start".into(), start(true));
+        state.hear(Event::Ended(start(false), failed(Some(offer))));
+        assert_eq!(state.view().trouble.offer, "Stop debate-lab and start");
+        assert_eq!(state.take_offer(), ask(start(true)));
+        assert_eq!(state.view().trouble.message, "");
+        assert!(state.view().projects[2].busy);
+
+        state.hear(Event::Ended(start(true), failed(Some(Offer::Copy("sudo x".into())))));
+        assert_eq!(state.take_offer(), [Effect::Copy("sudo x".into())]);
+        assert_eq!(state.view().done.0, "Copied");
+        assert_eq!(state.view().trouble.message, "No", "it stays until somebody closes it");
+        state.escape();
+        assert_eq!(state.view().trouble.message, "");
     }
 
     #[test]
