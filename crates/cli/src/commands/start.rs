@@ -38,13 +38,17 @@ pub fn start(
     let kennel = parts.kennel()?;
     let project = find(&kennel, typed)?;
     let begin = Instant::now();
-    if look_at(parts, &project.id)?.is_some_and(|view| view.state == ProjectState::Asleep) {
+    let before = look_at(parts, &project.id)?;
+    if before.as_ref().is_some_and(|view| view.state == ProjectState::Asleep) {
         let asleep = format!("\"{}\" is asleep", one_line(&project.name));
         let next = format!("To wake it, run: kennel wake {}", project.id);
         return Err(Failure::new(Exit::Failed, asleep).with_next(next));
     }
     let _line = Waiting::for_start_of(&project);
     kennel.start(&project.id, options).map_err(|problem| not_started(problem, &project))?;
+    if let Some(holder) = before.and_then(|view| view.port_taken_by) {
+        page.line(format!("Stopped {}", one_line(&holder.name)));
+    }
     if wait {
         until_ready(&kennel, &project, begin, page)?;
     } else {

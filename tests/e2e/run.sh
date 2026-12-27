@@ -243,7 +243,7 @@ save e2e-late "$web"
 k start e2e-late
 check "a taken port needs a decision" '[[ $code = 6 && $err = *"Port $web is taken by"*"kennel start e2e-late --take-port"* ]]'
 k start e2e-late --take-port
-check "taking it stops the other one" '[ $code = 0 ] && ! kill -0 $other 2>/dev/null && [ "$(helpers $web)" = 0 ] && [ "$(state e2e-late)" = awake ]'
+check "taking it stops the other one, and names it" '[[ $code = 0 && $out = "Stopped e2e-web${nl}e2e-late listens on port $web"* ]] && ! kill -0 $other 2>/dev/null && [ "$(helpers $web)" = 0 ] && [ "$(state e2e-late)" = awake ]'
 k stop e2e-late
 
 ## Dev servers that Kennel did not start
