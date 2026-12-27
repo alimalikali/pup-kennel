@@ -70,6 +70,8 @@ pub struct State {
     pub visitors: BTreeMap<Port, u32>,
     /// Projects somebody tries to reach.
     pub knocking: Vec<ProjectId>,
+    /// Projects that the sensor looks after now.
+    pub attended: Vec<ProjectId>,
     /// Projects that run.
     pub units: Vec<Unit>,
     /// Projects whose last run ended badly.
@@ -157,6 +159,7 @@ impl Default for FakeLinux {
             details: HashMap::new(),
             visitors: BTreeMap::new(),
             knocking: Vec::new(),
+            attended: Vec::new(),
             units: Vec::new(),
             failures: Vec::new(),
             logs: HashMap::new(),
@@ -266,7 +269,7 @@ impl FakeLinux {
 
     /// A sensor that reports the projects in [`State::knocking`] while they are attended.
     pub fn sensor(&self) -> FakeSensor {
-        FakeSensor { linux: self.clone(), attended: Vec::new() }
+        FakeSensor { linux: self.clone() }
     }
 
     fn end(state: &mut State, pids: &[u32]) {
@@ -411,25 +414,24 @@ impl Probe for FakeProbe {
 #[derive(Debug)]
 pub struct FakeSensor {
     linux: FakeLinux,
-    attended: Vec<ProjectId>,
 }
 
 impl VisitSensor for FakeSensor {
     fn attend(&mut self, project: &ProjectId, _cgroup_id: u64) -> Result<(), ProbeError> {
         self.linux.state().ask_kernel("attend")?;
         self.release(project);
-        self.attended.push(project.clone());
+        self.linux.state().attended.push(project.clone());
         Ok(())
     }
 
     fn release(&mut self, project: &ProjectId) {
-        self.attended.retain(|other| other != project);
+        self.linux.state().attended.retain(|other| other != project);
     }
 
     fn visited(&mut self) -> Result<Vec<ProjectId>, ProbeError> {
         let mut state = self.linux.state();
         state.ask_kernel("visited")?;
-        Ok(self.attended.iter().filter(|project| state.knocking.contains(project)).cloned().collect())
+        Ok(state.attended.iter().filter(|project| state.knocking.contains(project)).cloned().collect())
     }
 }
 
