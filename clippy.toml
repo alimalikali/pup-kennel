@@ -1,1 +1,3 @@
 allow-unwrap-in-tests = true
+# Names of companies and tools that are not code.
+doc-valid-idents = ["OpenAI", "SvelteKit", "PostgreSQL", "MySQL", "MariaDB", "NestJS", ".."]
