@@ -5,7 +5,7 @@ use super::{
     commands::{shorten, typed},
     facts::LEFT_RUNNING_AFTER,
     look::Look,
-    names::{Known, known},
+    names::{Known, is_for_apps, known, lower},
     ports::main_first,
     programs::{Role, program},
     sums::Sums,
@@ -144,14 +144,15 @@ fn describe(look: &Look<'_>, found: &Found, listeners: &[&Listener]) -> Stray {
     let family = look.tree.family(found.top, |place| {
         look.is_mine(place) && look.unit(place).is_none() && !look.role(place).stands_alone()
     });
-    let mut ports: Vec<Port> = listeners
-        .iter()
-        .filter(|listener| look.holders(listener).any(|holder| family.contains(&holder)))
-        .map(|listener| listener.port)
-        .collect();
+    let own = || {
+        let is_held = |listener| look.holders(listener).any(|holder| family.contains(&holder));
+        listeners.iter().filter(move |listener| is_held(listener))
+    };
+    let mut ports: Vec<Port> = own().map(|listener| listener.port).collect();
     let command = typed(look, found.top, &found.dir);
     main_first(&mut ports, None, &command);
     let (origin, is_watched) = origin(look, found);
+    let is_service = own().any(|listener| listener.cgroup.as_deref().is_some_and(is_set_up));
     let since = look.at(found.top).started_at;
     let age = look.facts.probe.snapshot().taken_at.duration_since(since).unwrap_or_default();
     let has_visitors = ports.iter().any(|port| look.facts.visitors.get(port).is_some_and(|&count| count > 0));
@@ -164,12 +165,19 @@ fn describe(look: &Look<'_>, found: &Found, listeners: &[&Listener]) -> Stray {
         ports,
         origin,
         since,
-        left_running: !is_watched && !has_visitors && age >= LEFT_RUNNING_AFTER,
+        left_running: !is_watched && !is_service && !has_visitors && age >= LEFT_RUNNING_AFTER,
         cpu: sums.cpu,
         memory: sums.memory(),
         processes: family.iter().map(|&place| look.at(place).key).collect(),
         saved_as: None,
     }
+}
+
+/// Whether a cgroup belongs to a service that somebody set up, so that its programs run on purpose.
+fn is_set_up(cgroup: &str) -> bool {
+    let mut units = cgroup.split('/').filter_map(|part| part.strip_suffix(".service"));
+    // Everything of a user is below the service that is this user's own systemd.
+    units.any(|unit| !unit.starts_with("user@") && !is_for_apps(&lower(unit)))
 }
 
 /// Names come from files that anybody can write, so they may be empty, endless or full of tricks.
@@ -182,26 +190,26 @@ fn name_for_people(name: &str, dir: &Path) -> String {
 /// Who started it, and whether whoever that was is still there.
 fn origin(look: &Look<'_>, found: &Found) -> (Origin, bool) {
     let mut agent = None;
-    let mut editor = None;
+    let mut app = None;
     let (mut has_terminal, mut has_prompt) = (false, false);
     for place in look.tree.ancestors(found.top).filter(|&place| look.is_mine(place)) {
         match look.role(place) {
             Role::Agent(found) => agent = agent.or(Some(found)),
-            Role::Editor => editor = editor.or(Some(place)),
+            Role::Editor | Role::Keeper => app = app.or(Some(place)),
             Role::Terminal => has_terminal = true,
             // Its terminal may be one that Kennel doesn't know, or the other end of an SSH connection.
             Role::Prompt => has_prompt |= look.at(place).has_terminal,
             _ => {}
         }
     }
-    let is_watched = agent.is_some() || editor.is_some() || has_terminal || has_prompt;
+    let is_watched = agent.is_some() || app.is_some() || has_terminal || has_prompt;
     let mark = |place| look.details(place).and_then(|details| details.agent);
     let origin = if let Some(agent) = mark(found.holder).or_else(|| mark(found.top)).or(agent) {
         Origin::Agent(agent)
     } else if has_terminal {
         Origin::Terminal
-    } else if let Some(editor) = editor {
-        Origin::App(app_name(look, editor))
+    } else if let Some(app) = app {
+        Origin::App(app_name(look, app))
     } else if has_prompt {
         Origin::Terminal
     } else {

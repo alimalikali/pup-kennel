@@ -19,6 +19,8 @@ pub enum Known {
     Browser,
     /// The desktop and its helpers.
     Desktop,
+    /// It keeps servers running that somebody gave it, and starts them again when they end.
+    Keeper,
     /// It stands between what somebody typed and the server, such as `timeout`.
     Helper,
     /// A helper that starts several servers on purpose.
@@ -114,6 +116,7 @@ pub fn known(program: &str) -> Option<Known> {
         | "vivaldi-bin"
         | "librewolf" => Known::Browser,
         _ if is_desktop(program) => Known::Desktop,
+        _ if is_pm2(program) => Known::Keeper,
         _ => return None,
     })
 }
@@ -138,6 +141,11 @@ fn is_runtime(program: &str) -> bool {
             | "beam.smp"
             | "perl"
     )
+}
+
+/// The daemon of `pm2` writes its version into its name: `PM2 v7.1.4: God Daemon`.
+fn is_pm2(program: &str) -> bool {
+    program.starts_with("pm2 v")
 }
 
 /// Whether the program belongs to the desktop itself. Apps are started by it, so they don't count.
@@ -265,6 +273,7 @@ pub fn app(program: &str) -> Option<&'static str> {
         "dropbox" => "Dropbox",
         "kennel" | "pup-kennel" => "Pup Kennel",
         _ if program.starts_with("qemu") => "Virtual machine",
+        _ if is_pm2(program) => "PM2",
         _ => return None,
     })
 }
@@ -290,6 +299,16 @@ pub fn service(unit: &str) -> Option<&'static str> {
         "ollama" => "Ollama",
         _ => return None,
     })
+}
+
+/// Whether a service, by its unit without the ending, runs programs that people started by hand. Expects
+/// lower case. Desktops run their apps in units called `app-<app>@<number>`.
+pub fn is_for_apps(unit: &str) -> bool {
+    let (name, instance) = unit.split_once('@').map_or((unit, false), |(name, _)| (name, true));
+    (name.starts_with("app-") && instance)
+        || ["dbus", "org."].iter().any(|start| name.starts_with(start))
+        || name == "code-tunnel"
+        || matches!(known(name), Some(Known::Terminal | Known::Editor | Known::Agent(_) | Known::Desktop))
 }
 
 /// Whether the laptop would stop working without this service.

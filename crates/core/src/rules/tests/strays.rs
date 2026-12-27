@@ -61,6 +61,59 @@ fn a_young_server_was_not_left_running_yet() {
     }
 }
 
+/// A server without a terminal, editor or AI tool above it, in this cgroup.
+fn orphan_in(cgroup: &str) -> Stray {
+    let linux = FakeLinux::new();
+    linux.process(3000, 900, "node").args(&["node", "server.js"]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(3000, 3000);
+    linux.state().snapshot.listeners[0].cgroup = Some(cgroup.into());
+    only(&linux)
+}
+
+#[test]
+fn a_service_that_somebody_set_up_was_not_left_running() {
+    let own = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    for service in ["ledgerly.service", "run-u42.service", "web.slice/ledgerly@2.service/worker"] {
+        assert!(!orphan_in(&format!("{own}/{service}")).left_running, "{service}");
+    }
+    assert!(!orphan_in("/system.slice/ledgerly.service").left_running, "with `User=ali`");
+
+    // What people start by hand ends up in these.
+    for group in [
+        "app-org.gnome.Terminal.slice/vte-spawn-0d5a.scope",
+        "app-org.gnome.Terminal.slice/gnome-terminal-server.service",
+        "app-org.kde.konsole@a2c41.service",
+        "app-guake@autostart.service",
+        "dbus-:1.2-org.gnome.Ptyxis@0.service",
+        "dbus.service",
+        "tmux.service",
+        "emacs.service",
+        "code-tunnel.service",
+    ] {
+        assert!(orphan_in(&format!("{own}/{group}")).left_running, "{group}");
+    }
+    assert!(orphan_in("/user.slice/user-1000.slice/session-c2.scope").left_running, "Cinnamon");
+    assert!(orphan_in("/user.slice/user-1000.slice/user@1000.service/init.scope").left_running);
+}
+
+#[test]
+fn pm2_keeps_servers_running_and_is_not_part_of_them() {
+    let linux = FakeLinux::new();
+    let daemon = "PM2 v7.1.4: God Daemon (/home/ali/.pm2)";
+    linux.process(2000, 900, "PM2 v7.1.4: God").args(&[daemon]).exe(NODE).cwd(LEDGERLY);
+    let app = "node /home/ali/Dev/ledgerly/server.js";
+    linux.process(3000, 2000, "node /home/ali/").args(&[app]).exe(NODE).cwd(LEDGERLY);
+    linux.listen(3000, 3000);
+    let stray = only(&linux);
+    assert_eq!((pids(&stray), stray.command.as_str()), (vec![3000], app));
+    assert_eq!((stray.origin, stray.left_running), (Origin::App("PM2".into()), false));
+
+    // With several copies of a server, the daemon holds the port for them.
+    linux.listen(2000, 3000);
+    linux.state().snapshot.listeners.swap(0, 1);
+    assert_eq!(pids(&only(&linux)), [3000]);
+}
+
 #[test]
 fn an_ai_tool_that_runs_in_node_is_never_part_of_a_dev_server() {
     for args in [

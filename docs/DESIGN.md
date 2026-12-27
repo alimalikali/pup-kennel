@@ -72,7 +72,7 @@ Stopping the whole cgroup matters: killing only the process on the port left 4 o
 | --- | --- |
 | Off | no unit, and nothing runs in its folder |
 | Starting | the unit runs, but nothing listens yet |
-| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. For containers: its saved port is open, whoever holds it |
+| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. The port of a debugger (9229 to 9240) does not count. For containers: its saved port is open, whoever holds it |
 | Asleep | the unit's cgroup is frozen |
 | Elsewhere | no unit, but a dev server runs in its folder with its port or its command |
 | Failed | the last run ended with an error |
@@ -128,7 +128,8 @@ whose folder belongs to a project under the home folder. The name comes from `pa
 folder. The command is what somebody typed, so `npm run dev` and not `node …/next-server`.
 
 It was **left running** when nobody who started it is there any more (no open terminal, editor, `tmux` or AI
-tool among its ancestors), nobody is connected to it, and it runs for at least 2 minutes. Who started it comes
+tool among its ancestors), nobody is connected to it, and it runs for at least 2 minutes. What `pm2` or a
+service of systemd runs was set up on purpose, so it is never called that. Who started a dev server comes
 from the mark that AI tools leave in the environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`,
 `GEMINI_CLI`, `AI_AGENT`). Kennel looks only for the names of these marks. It never keeps, shows or logs
 anything else from another program's environment.
