@@ -46,7 +46,9 @@ pub fn start(
     }
     let _line = Waiting::for_start_of(&project);
     kennel.start(&project.id, options).map_err(|problem| not_started(problem, &project))?;
-    if let Some(holder) = before.and_then(|view| view.port_taken_by) {
+    if options.take_port
+        && let Some(holder) = before.and_then(|view| view.port_taken_by)
+    {
         page.line(format!("Stopped {}", one_line(&holder.name)));
     }
     if wait {
