@@ -1,5 +1,6 @@
 //! The nouns every crate shares.
 
+mod check;
 mod machine;
 mod overview;
 mod port;
@@ -8,6 +9,7 @@ mod project;
 mod snapshot;
 mod unit;
 
+pub use check::{Check, Verdict};
 pub use machine::{Battery, BatteryState, Machine, Pressure, Throughput, Usage};
 pub use overview::{
     AppGroup, GroupKind, Headline, Holder, HolderKind, Mood, Origin, Overview, PortRow, ProjectState,
