@@ -52,6 +52,9 @@ cp -r /mnt/t/. /opt/t/
 chmod -R u+rwX,go+rX /opt/t
 chown -R 1000:1000 /opt/t
 fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+# A session can know other folders than the program in a terminal. On GitHub's machines it does, so here too.
+mkdir -p /etc/environment.d
+echo XDG_CONFIG_HOME=/home/dev/elsewhere > /etc/environment.d/elsewhere.conf
 loginctl enable-linger dev
 for _ in \$(seq 120); do [ -S /run/user/1000/bus ] && break; sleep 0.5; done
 echo KENNEL-VM-BEGIN

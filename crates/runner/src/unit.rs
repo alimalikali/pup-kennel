@@ -1,7 +1,7 @@
 //! What systemd is told about the units that Kennel starts.
 
 use std::{
-    env,
+    env::{self, VarError},
     fs::{File, OpenOptions},
     io, iter,
     os::fd::AsRawFd,
@@ -21,6 +21,10 @@ const TIME_TO_END: Duration = Duration::from_secs(5);
 const TIME_TO_END_CONTAINERS: Duration = Duration::from_secs(20);
 /// How long systemd tries to start a command, for example in a folder on a network drive that is gone.
 const TIME_TO_START: Duration = Duration::from_secs(8);
+
+/// The variables that say where Kennel's files and the user's session are.
+const PLACES: [&str; 5] =
+    ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "DBUS_SESSION_BUS_ADDRESS"];
 
 /// What a run of a project needs besides the project.
 pub struct Run<'r> {
@@ -67,10 +71,7 @@ pub fn guests(pids: &[u32]) -> Properties<'static> {
 
 /// The unit that wakes sleeping projects. `kennel` is the program.
 pub fn watcher(kennel: &str) -> Properties<'_> {
-    // The watcher must find the same files as this program. The user's session may not know where they
-    // are when only a startup file of the shell says so.
-    let places = ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "DBUS_SESSION_BUS_ADDRESS"];
-    let places = places.into_iter().filter_map(|name| Some(format!("{name}={}", env::var(name).ok()?)));
+    let (known, unknown) = places(|name| env::var(name));
     vec![
         ("Description", "Pup Kennel: wakes sleeping projects".into()),
         ("Slice", names::SLICE.into()),
@@ -78,11 +79,30 @@ pub fn watcher(kennel: &str) -> Properties<'_> {
         ("ExecStart", command(kennel, &["watch"])),
         // However the watcher ends, also when Linux kills it, nothing may stay asleep.
         ("ExecStopPost", command(kennel, &["wake", "--all"])),
-        ("Environment", places.collect::<Vec<_>>().into()),
+        ("Environment", known.into()),
+        ("UnsetEnvironment", unknown.into()),
         ("Restart", "on-failure".into()),
         ("TimeoutStopUSec", microseconds(TIME_TO_END)),
         ("CollectMode", "inactive-or-failed".into()),
     ]
+}
+
+/// The [`PLACES`] that are set here as `NAME=value`, and the names of the others.
+///
+/// The watcher must find the same projects as this program. But systemd gives it the variables of the user's
+/// session, and those can say something else: a startup file of the shell may set a folder that the session
+/// does not know, and the session may have one that this program was started without.
+fn places(variable: impl Fn(&str) -> Result<String, VarError>) -> (Vec<String>, Vec<&'static str>) {
+    let (mut known, mut unknown) = (Vec::new(), Vec::new());
+    for name in PLACES {
+        match variable(name) {
+            Ok(value) => known.push(format!("{name}={value}")),
+            Err(VarError::NotPresent) => unknown.push(name),
+            // systemd takes only plain text. The session may know the same folder.
+            Err(VarError::NotUnicode(_)) => {}
+        }
+    }
+    (known, unknown)
 }
 
 /// A command that reaches its program exactly as it is written here.
@@ -114,6 +134,18 @@ mod tests {
     use std::process::{Command, Stdio};
 
     use super::*;
+
+    #[test]
+    fn the_watcher_looks_where_this_program_looks() {
+        let (known, unknown) = places(|name| match name {
+            "HOME" => Ok("/home/a".into()),
+            "XDG_RUNTIME_DIR" => Ok("/run/user/1000".into()),
+            "XDG_STATE_HOME" => Err(VarError::NotUnicode("not text".into())),
+            _ => Err(VarError::NotPresent),
+        });
+        assert_eq!(known, ["HOME=/home/a", "XDG_RUNTIME_DIR=/run/user/1000"]);
+        assert_eq!(unknown, ["XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS"]);
+    }
 
     #[test]
     fn input_stays_open_after_we_are_gone() {
