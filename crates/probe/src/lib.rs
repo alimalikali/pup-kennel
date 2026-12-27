@@ -17,8 +17,10 @@ mod sock_diag;
 mod sockets;
 mod stat;
 mod ticks;
+mod visits;
 
 pub use probe::KernelProbe;
+pub use visits::KernelVisitSensor;
 
 /// The user who runs this program.
 pub fn current_uid() -> u32 {
