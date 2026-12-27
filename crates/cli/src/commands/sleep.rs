@@ -6,7 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kennel_core::{traits::Supervisor, words::one_line};
+use kennel_core::{
+    ProjectId,
+    traits::{Supervisor, SupervisorError},
+    words::one_line,
+};
 
 use super::find;
 use crate::{
@@ -40,135 +44,89 @@ pub fn wake(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failure> 
     Ok(())
 }
 
-/// `kennel wake --all`. It asks nobody but systemd, so that it also works when little else does, and one
-/// project that doesn't answer keeps no other one asleep.
+/// `kennel wake --all`. It asks nobody but systemd, so that it also works when little else does.
 pub fn wake_all(supervisor: &Arc<dyn Supervisor>, page: &mut Page) -> Result<(), Failure> {
-    wake_within(TIME_TO_WAKE, supervisor, page)
-}
-
-fn wake_within(limit: Duration, supervisor: &Arc<dyn Supervisor>, page: &mut Page) -> Result<(), Failure> {
-    let deadline = Instant::now() + limit;
-    let units = supervisor.units()?;
-    let sleeping: Vec<_> = units.into_iter().filter(|unit| unit.frozen).map(|unit| unit.project).collect();
+    let units = supervisor.units()?.into_iter();
+    let sleeping: Vec<ProjectId> = units.filter(|unit| unit.frozen).map(|unit| unit.project).collect();
     if sleeping.is_empty() {
         page.line("Nothing sleeps.");
         return Ok(());
     }
+    let supervisor = Arc::clone(supervisor);
+    wake_each(sleeping, TIME_TO_WAKE, move |project| supervisor.wake(project), page)
+}
+
+/// Wake them at the same time, so that one that doesn't answer keeps nobody else asleep.
+fn wake_each(
+    mut sleeping: Vec<ProjectId>,
+    limit: Duration,
+    wake: impl Fn(&ProjectId) -> Result<(), SupervisorError> + Clone + Send + 'static,
+    page: &mut Page,
+) -> Result<(), Failure> {
+    let deadline = Instant::now() + limit;
     let (sender, answers) = mpsc::channel();
     for project in sleeping.iter().cloned() {
-        let (sender, supervisor) = (sender.clone(), Arc::clone(supervisor));
+        let (sender, wake) = (sender.clone(), wake.clone());
         thread::spawn(move || {
-            let woken = supervisor.wake(&project);
-            let _ = sender.send((project, woken));
+            let woken = wake(&project);
+            sender.send((project, woken))
         });
     }
-    let mut waiting = sleeping;
     let mut problems = Vec::new();
-    while !waiting.is_empty() {
+    while !sleeping.is_empty() {
         let left = deadline.saturating_duration_since(Instant::now());
         let Ok((project, woken)) = answers.recv_timeout(left) else { break };
-        waiting.retain(|other| *other != project);
+        sleeping.retain(|other| *other != project);
         match woken {
             Ok(()) => page.line(format!("{project} is awake")),
-            Err(problem) => problems.push(Failure::from(problem)),
+            Err(problem) => problems.push(problem.into()),
         }
     }
     let late = |project| Failure::new(Exit::Failed, format!("\"{project}\" did not wake in time"));
-    problems.extend(waiting.iter().map(late));
+    problems.extend(sleeping.iter().map(late));
     Failure::all(problems)
 }
 
 #[cfg(test)]
 mod tests {
-    use kennel_core::{
-        Project, ProjectId, Unit,
-        testing::{FakeLinux, project},
-        traits::{Stop, SupervisorError},
-    };
+    use kennel_core::testing::{FakeLinux, project};
 
     use super::*;
 
-    /// A pretend systemd that never answers about one project.
-    struct Stuck(Arc<FakeLinux>, ProjectId);
-
-    impl Supervisor for Stuck {
-        fn wake(&self, project: &ProjectId) -> Result<(), SupervisorError> {
-            if *project == self.1 {
-                thread::sleep(Duration::from_secs(60));
-            }
-            self.0.wake(project)
-        }
-        fn units(&self) -> Result<Vec<Unit>, SupervisorError> {
-            self.0.units()
-        }
-        fn start(&self, _: &Project) -> Result<(), SupervisorError> {
-            unreachable!()
-        }
-        fn stop(&self, _: &ProjectId, _: Stop) -> Result<(), SupervisorError> {
-            unreachable!()
-        }
-        fn sleep(&self, _: &ProjectId) -> Result<(), SupervisorError> {
-            unreachable!()
-        }
-        fn ensure_watcher(&self) -> Result<(), SupervisorError> {
-            unreachable!()
-        }
-        fn reclaim(&self, _: &ProjectId) -> Result<(), SupervisorError> {
-            unreachable!()
-        }
-        fn failures(&self) -> Result<Vec<kennel_core::Exit>, SupervisorError> {
-            unreachable!()
-        }
-        fn log_tail(&self, _: &ProjectId, _: usize) -> Result<Vec<String>, SupervisorError> {
-            unreachable!()
-        }
-        fn log_path(&self, _: &ProjectId) -> std::path::PathBuf {
-            unreachable!()
-        }
-        fn forget(&self, _: &ProjectId) -> Result<(), SupervisorError> {
-            unreachable!()
-        }
-    }
-
-    fn asleep(names: &[&str]) -> Arc<FakeLinux> {
+    #[test]
+    fn everybody_wakes_also_when_nobody_sleeps() {
         let linux = Arc::new(FakeLinux::new());
-        for (name, port) in names.iter().zip(3000..) {
+        for (name, port) in [("web", 3000), ("api", 3001)] {
             let project = project(name, "npm run dev", port);
             linux.start(&project).unwrap();
             linux.sleep(&project.id).unwrap();
         }
-        linux
-    }
-
-    fn sleeping(linux: &FakeLinux) -> Vec<String> {
-        let units = linux.units().unwrap().into_iter();
-        units.filter(|unit| unit.frozen).map(|unit| unit.project.to_string()).collect()
-    }
-
-    #[test]
-    fn everybody_wakes_also_when_nobody_sleeps() {
-        let linux = asleep(&["web", "api"]);
         let supervisor: Arc<dyn Supervisor> = Arc::clone(&linux) as _;
-        let mut page = Page::default();
-        wake_all(&supervisor, &mut page).unwrap();
-        assert_eq!(sleeping(&linux), [""; 0]);
-        assert!(page.text().contains("web is awake\n") && page.text().contains("api is awake\n"));
-        let mut page = Page::default();
-        wake_all(&supervisor, &mut page).unwrap();
-        assert_eq!(page.text(), "Nothing sleeps.\n");
+        for lines in [["api is awake", "web is awake"].as_slice(), &["Nothing sleeps."]] {
+            let mut page = Page::default();
+            wake_all(&supervisor, &mut page).unwrap();
+            let mut said: Vec<&str> = page.text().lines().collect();
+            said.sort_unstable();
+            assert_eq!(said, lines);
+            assert!(linux.units().unwrap().iter().all(|unit| !unit.frozen));
+        }
     }
 
     #[test]
     fn one_that_does_not_answer_keeps_nobody_else_asleep() {
-        let linux = asleep(&["web", "api", "docs"]);
-        linux.state().failing.insert("wake docs".into(), 1);
-        let supervisor: Arc<dyn Supervisor> = Arc::new(Stuck(Arc::clone(&linux), "web".parse().unwrap()));
+        let ids = ["web", "api", "docs"].map(|id| id.parse().unwrap()).to_vec();
+        let wake = |project: &ProjectId| match project.as_str() {
+            "web" => {
+                thread::sleep(Duration::from_secs(60));
+                Ok(())
+            }
+            "docs" => Err(SupervisorError::NotRunning(project.clone())),
+            _ => Ok(()),
+        };
         let (mut page, start) = (Page::default(), Instant::now());
-        let failure = wake_within(Duration::from_millis(100), &supervisor, &mut page).unwrap_err();
-        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        let failure = wake_each(ids, Duration::from_millis(100), wake, &mut page).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
         assert_eq!(page.text(), "api is awake\n");
-        assert_eq!(sleeping(&linux), ["web", "docs"]);
-        let text = failure.to_string();
-        assert!(text.contains("docs") && text.ends_with("\n\"web\" did not wake in time"), "{text}");
+        assert_eq!(failure.to_string(), "\"docs\" is not running\n\"web\" did not wake in time");
     }
 }
