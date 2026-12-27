@@ -121,6 +121,20 @@ fn the_search_box_is_the_first_stop_and_enter_does_what_the_answer_says() {
 }
 
 #[test]
+fn the_tab_key_goes_around_without_a_stop_that_nobody_sees() {
+    let person = Person::at(demo_overview());
+    person.presses(Key::Tab);
+    // Backwards from the search box, and then forwards to it again.
+    person.presses(Key::Backtab);
+    person.presses(Key::Space);
+    assert!(person.screen.app.get_about(), "the last thing on the page");
+    person.escapes();
+    person.presses(Key::Tab);
+    person.types("3000");
+    assert_eq!(person.screen.app.get_typed(), "3000");
+}
+
+#[test]
 fn a_click_on_a_port_puts_it_into_the_search_box() {
     let person = Person::at(demo_overview());
     person.screen.app.invoke_pick_port("5432".into());

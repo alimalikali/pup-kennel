@@ -284,6 +284,7 @@ export component AppWindow inherits Window {
     // Holds the keyboard focus until somebody moves it. The next stop is the search box.
     resting := FocusScope {
         focus-on-click: false;
+        focus-on-tab-navigation: false;
     }
     init => { resting.focus(); }
 
