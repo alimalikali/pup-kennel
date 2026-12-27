@@ -223,12 +223,8 @@ impl FakeLinux {
     pub fn listen(&self, pid: u32, number: u16) -> &Self {
         let mut state = self.state();
         let holder = state.snapshot.process(pid).expect("the process was added first").clone();
-        let unit = state.units.iter_mut().find(|unit| unit.pids.contains(&pid));
-        let cgroup_id = unit.map_or(1, |unit| {
-            // Nobody opens a port without using the processor.
-            unit.cpu_usec += 1000;
-            unit.cgroup_id
-        });
+        let cgroup_id =
+            state.units.iter().find(|unit| unit.pids.contains(&pid)).map_or(1, |unit| unit.cgroup_id);
         let inode = 100_000 + u32::from(number);
         state.snapshot.listeners.push(Listener {
             port: port(number),
