@@ -106,6 +106,13 @@ fn timed<T>(action: impl FnOnce() -> T) -> (T, Duration) {
     (answer, start.elapsed())
 }
 
+/// How long something takes when it is not disturbed.
+fn middle(mut action: impl FnMut()) -> Duration {
+    let mut times: Vec<Duration> = (0..200).map(|_| timed(&mut action).1).collect();
+    times.sort_unstable();
+    times[100]
+}
+
 /// Folders for the projects, and the supervisor under test.
 struct Desk {
     paths: Paths,
@@ -496,10 +503,15 @@ fn has_reclaim() -> bool {
 fn is_fast(desk: &Desk) {
     let ids: Vec<ProjectId> =
         (0..10).map(|n| desk.start(&format!("many-{n}"), "sleep 1000 & sleep 1000 & wait")).collect();
-    let mut times: Vec<Duration> = (0..200).map(|_| timed(|| desk.supervisor.units().unwrap()).1).collect();
-    times.sort_unstable();
+    let took = middle(|| drop(desk.supervisor.units().unwrap()));
     let limit = if env::var_os("KENNEL_SLOW").is_some() { 10_000 } else { 300 };
-    check(times[100].as_micros() < limit, format!("reading {} projects takes {:?}", ids.len(), times[100]));
+    check(took.as_micros() < limit, format!("reading {} projects takes {took:?}", ids.len()));
+    // Two files that every machine has, to compare a slow machine with a real one.
+    let own = fs::read_to_string("/proc/self/cgroup").unwrap();
+    let own = Path::new("/sys/fs/cgroup").join(own.trim_end().trim_start_matches("0::/"));
+    for file in [Path::new("/proc/self/stat"), &own.join("memory.stat"), &own.join("cgroup.events")] {
+        println!("       reading {} takes {:?}", file.display(), middle(|| drop(fs::read(file))));
+    }
     let mut forced: Vec<Duration> = ids.iter().map(|id| timed(|| desk.stop(id)).1).collect();
     forced.sort_unstable();
     println!("       forcing a project takes {:?}", forced[5]);

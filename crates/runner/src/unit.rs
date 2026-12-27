@@ -3,7 +3,7 @@
 use std::{
     env,
     fs::{File, OpenOptions},
-    io,
+    io, iter,
     os::fd::AsRawFd,
     path::Path,
     time::Duration,
@@ -34,14 +34,12 @@ pub struct Run<'r> {
 /// A project's unit.
 pub fn project<'p>(project: &'p Project, run: &Run<'p>) -> Properties<'p> {
     let time_to_end = if project.uses_containers() { TIME_TO_END_CONTAINERS } else { TIME_TO_END };
-    // Without the flag, systemd would replace `$NAME` in the command before the shell sees it.
-    let command = vec![(run.shell, vec![run.shell, "-c", project.command.as_str()], vec!["no-env-expand"])];
     vec![
         ("Description", format!("Pup Kennel: {}", words::one_line(&project.name)).into()),
         ("Slice", names::SLICE.into()),
         // Started means that the command runs, not only that a process was made for it.
         ("Type", "exec".into()),
-        ("ExecStartEx", command.into()),
+        ("ExecStart", command(run.shell, &["-c", &project.command])),
         ("WorkingDirectory", run.dir.into()),
         ("Environment", run.environment.to_vec().into()),
         // systemd adds the environment of the user's session and some variables of its own.
@@ -59,9 +57,6 @@ pub fn project<'p>(project: &'p Project, run: &Run<'p>) -> Properties<'p> {
 
 /// The unit that wakes sleeping projects. `kennel` is the program.
 pub fn watcher(kennel: &str) -> Properties<'_> {
-    let watch = vec![(kennel, vec![kennel, "watch"], vec!["no-env-expand"])];
-    // However the watcher ends, also when Linux kills it, nothing may stay asleep.
-    let wake = vec![(kennel, vec![kennel, "wake", "--all"], vec!["no-env-expand"])];
     // The watcher must find the same files as this program. The user's session may not know where they
     // are when only a startup file of the shell says so.
     let places = ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "DBUS_SESSION_BUS_ADDRESS"];
@@ -70,13 +65,24 @@ pub fn watcher(kennel: &str) -> Properties<'_> {
         ("Description", "Pup Kennel: wakes sleeping projects".into()),
         ("Slice", names::SLICE.into()),
         ("Type", "exec".into()),
-        ("ExecStartEx", watch.into()),
-        ("ExecStopPostEx", wake.into()),
+        ("ExecStart", command(kennel, &["watch"])),
+        // However the watcher ends, also when Linux kills it, nothing may stay asleep.
+        ("ExecStopPost", command(kennel, &["wake", "--all"])),
         ("Environment", places.collect::<Vec<_>>().into()),
         ("Restart", "on-failure".into()),
         ("TimeoutStopUSec", microseconds(TIME_TO_END)),
         ("CollectMode", "inactive-or-failed".into()),
     ]
+}
+
+/// A command that reaches its program exactly as it is written here.
+///
+/// systemd would replace `$NAME` by a variable, and two dollars are its way to write one that it leaves
+/// alone. There is a newer way, `ExecStartEx` with a flag. But systemd 249 can't read that back from its
+/// own files, and then does not know any more that the unit runs.
+fn command(program: &str, arguments: &[&str]) -> Variant<'static> {
+    let words = iter::once(&program).chain(arguments).map(|word| word.replace('$', "$$"));
+    vec![(program.to_owned(), words.collect::<Vec<_>>(), false)].into()
 }
 
 fn microseconds(time: Duration) -> Variant<'static> {
