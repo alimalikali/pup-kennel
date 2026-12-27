@@ -285,6 +285,18 @@ fn stays_while_somebody_is_about_to_need_it() {
 }
 
 #[test]
+fn is_needed_while_a_project_sleeps_or_may_fall_asleep() {
+    let is_needed = |night: &Night| Watcher::is_needed(&night.store, &night.linux);
+    assert!(is_needed(&Night::with_a_sleeper()));
+    assert!(is_needed(&Night::with(&[drowsy(ledgerly(), 10)])));
+    let containers = drowsy(project("Shop", "docker compose up", 8080), 1);
+    let night = Night::with(&[portfolio(), containers]);
+    assert!(!is_needed(&night));
+    fail(&night.linux, "units", 1);
+    assert!(is_needed(&night), "nobody can tell");
+}
+
+#[test]
 fn wakes_everybody_when_it_is_asked_to_stop() {
     let night = Night::with_a_sleeper();
     unit(&night.linux, "portfolio", |unit| unit.frozen = true);

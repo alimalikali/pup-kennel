@@ -124,6 +124,16 @@ impl Watcher {
         Self { may_end: check, ..self }
     }
 
+    /// Whether a project sleeps or waits for automatic sleep now. When that can't be told, there may be
+    /// one.
+    ///
+    /// Made for the exit check: ask this while nobody else can put a project to sleep.
+    pub fn is_needed(store: &ProjectStore, supervisor: &dyn Supervisor) -> bool {
+        let (Ok(units), Ok(saved)) = (supervisor.units(), store.load()) else { return true };
+        let is_drowsy = |unit: &Unit| drowsy_after(&saved.projects, unit).is_some();
+        units.iter().any(|unit| unit.frozen || is_drowsy(unit))
+    }
+
     /// Look after projects until nothing sleeps and no awake project has automatic sleep, or until
     /// `stop` becomes true.
     ///
@@ -244,8 +254,8 @@ impl Watcher {
             .iter_mut()
             .filter(|unit| !unit.frozen)
             .filter_map(|unit| {
-                let project = self.saved.last().projects.iter().find(|project| project.id == unit.project)?;
-                Some((unit, automatic_sleep(project)?))
+                let limit = drowsy_after(&self.saved.last().projects, unit)?;
+                Some((unit, limit))
             })
             .collect();
         self.has_drowsy = !drowsy.is_empty();
@@ -316,8 +326,9 @@ impl Nap {
     }
 }
 
-/// How long a project must be idle before it is put to sleep. `None` when it never is.
-fn automatic_sleep(project: &Project) -> Option<Duration> {
+/// How long a running project must be idle before it is put to sleep. `None` when it never is.
+fn drowsy_after(projects: &[Project], unit: &Unit) -> Option<Duration> {
+    let project = projects.iter().find(|project| project.id == unit.project)?;
     let minutes = project.auto_sleep_minutes.filter(|_| project.can_sleep())?;
     Some(Duration::from_secs(60 * u64::from(minutes.get())))
 }
