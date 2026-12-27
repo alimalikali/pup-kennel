@@ -1,0 +1,21 @@
+[package]
+name = "kennel-app"
+description = "The Pup Kennel window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pup-kennel"
+path = "src/main.rs"
+
+[dependencies]
+kennel-core.workspace = true
+kennel-probe.workspace = true
+kennel-runner.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,642 @@
+//! A pretend Linux for tests, and the sample laptop from the design drawing.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::{IpAddr, Ipv4Addr},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime},
+};
+
+use crate::{
+    Agent, AppGroup, Battery, BatteryState, Exit, GroupKind, Headline, Holder, HolderKind, Listener, Machine,
+    Mood, Origin, Overview, Port, PortRow, Pressure, Process, ProcessDetails, ProcessKey, Project, ProjectId,
+    ProjectState, ProjectView, Reach, Snapshot, Stray, Throughput, Topic, Unit, Usage,
+    traits::{
+        Clock, Folders, Probe, ProbeError, Stop, Supervisor, SupervisorError, TerminateError, Terminator,
+        VisitSensor,
+    },
+};
+
+/// The user in every sample.
+pub const UID: u32 = 1000;
+/// The home folder in every sample.
+pub const HOME: &str = "/home/ali";
+
+/// A port from a number that is known to be good.
+///
+/// # Panics
+/// When the number is 0.
+pub fn port(number: u16) -> Port {
+    Port::try_from(number).expect("a test port is never 0")
+}
+
+/// The moment every sample was taken.
+pub fn sample_time() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+}
+
+/// A saved project whose folder is `/home/ali/Dev/<id>`.
+pub fn project(name: &str, command: &str, number: impl Into<Option<u16>>) -> Project {
+    let id = ProjectId::from_name(name);
+    Project {
+        dir: PathBuf::from(HOME).join("Dev").join(id.as_str()),
+        id,
+        name: name.to_owned(),
+        command: command.to_owned(),
+        port: number.into().map(port),
+        auto_sleep_minutes: None,
+    }
+}
+
+/// A pretend Linux: processes, ports and systemd in one place. Clones share the same state.
+///
+/// It implements [`Supervisor`] and [`Terminator`], and hands out [`FakeProbe`]s and [`FakeSensor`]s,
+/// so what one part does is what the others see.
+#[derive(Clone, Debug)]
+pub struct FakeLinux {
+    state: Arc<Mutex<State>>,
+}
+
+/// What [`FakeLinux`] knows. Tests may change it directly.
+#[derive(Debug)]
+pub struct State {
+    /// Processes, ports and laptop numbers.
+    pub snapshot: Snapshot,
+    /// Command lines and folders.
+    pub details: HashMap<ProcessKey, ProcessDetails>,
+    /// Visitors per port.
+    pub visitors: BTreeMap<Port, u32>,
+    /// Projects somebody tries to reach.
+    pub knocking: Vec<ProjectId>,
+    /// Projects that run.
+    pub units: Vec<Unit>,
+    /// Projects whose last run ended badly.
+    pub failures: Vec<Exit>,
+    /// What projects printed.
+    pub logs: HashMap<ProjectId, Vec<String>>,
+    /// Every change that was asked for, in order, such as `start ledgerly`.
+    pub calls: Vec<String>,
+    /// Projects that start without ever listening on their port.
+    pub silent: bool,
+    /// Processes that survive being asked and forced to end.
+    pub immortal: Vec<u32>,
+    /// Whether the watcher can start.
+    pub watcher_works: bool,
+    next: u32,
+}
+
+impl Default for FakeLinux {
+    fn default() -> Self {
+        let machine = Machine {
+            cores: 8,
+            memory: Usage { used: 6 << 30, total: 16 << 30 },
+            disk: Usage { used: 200 << 30, total: 500 << 30 },
+            ..Machine::default()
+        };
+        let snapshot =
+            Snapshot { taken_at: sample_time(), machine, processes: Vec::new(), listeners: Vec::new() };
+        let state = State {
+            snapshot,
+            details: HashMap::new(),
+            visitors: BTreeMap::new(),
+            knocking: Vec::new(),
+            units: Vec::new(),
+            failures: Vec::new(),
+            logs: HashMap::new(),
+            calls: Vec::new(),
+            silent: false,
+            immortal: Vec::new(),
+            watcher_works: true,
+            next: 5000,
+        };
+        let linux = Self { state: Arc::new(Mutex::new(state)) };
+        linux.process(1, 0, "systemd").uid(0);
+        linux.process(900, 1, "systemd").args(&["/usr/lib/systemd/systemd", "--user"]);
+        linux
+    }
+}
+
+impl FakeLinux {
+    /// A laptop that runs only `systemd` (pid 1) and the user's `systemd --user` (pid 900).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Look at the state, or change it.
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every change that was asked for, in order.
+    pub fn calls(&self) -> Vec<String> {
+        self.state().calls.clone()
+    }
+
+    /// Add a process of the sample user that started an hour ago in a terminal-less session.
+    pub fn process(&self, pid: u32, parent: u32, name: &str) -> ProcessBuilder<'_> {
+        let mut state = self.state();
+        let process = Process {
+            key: ProcessKey { pid, start_ticks: u64::from(pid) * 100 },
+            parent,
+            group: pid,
+            session: pid,
+            has_terminal: false,
+            uid: UID,
+            name: name.into(),
+            started_at: sample_time() - Duration::from_secs(3600),
+            cpu: 0.0,
+            resident: 50 << 20,
+            shared: 10 << 20,
+        };
+        state
+            .details
+            .insert(process.key, ProcessDetails { args: vec![name.to_owned()], ..Default::default() });
+        let place = state.snapshot.processes.partition_point(|other| other.key.pid < pid);
+        state.snapshot.processes.insert(place, process);
+        ProcessBuilder { linux: self, pid }
+    }
+
+    /// Let a process listen on a port of this laptop only.
+    ///
+    /// # Panics
+    /// When there is no such process.
+    pub fn listen(&self, pid: u32, number: u16) -> &Self {
+        let mut state = self.state();
+        let holder = state.snapshot.process(pid).expect("the process was added first").clone();
+        let cgroup_id =
+            state.units.iter().find(|unit| unit.pids.contains(&pid)).map_or(1, |unit| unit.cgroup_id);
+        let inode = 100_000 + u32::from(number);
+        state.snapshot.listeners.push(Listener {
+            port: port(number),
+            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            uid: holder.uid,
+            inode,
+            cgroup_id,
+            cgroup: None,
+            waiting: 0,
+            holders: if holder.uid == UID { vec![holder.key] } else { Vec::new() },
+        });
+        drop(state);
+        self
+    }
+
+    /// Let a service of another user listen on every network, as the kernel shows it: without holders.
+    pub fn listen_as_service(&self, number: u16, uid: u32, cgroup: &str) -> &Self {
+        self.state().snapshot.listeners.push(Listener {
+            port: port(number),
+            address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            uid,
+            inode: 100_000 + u32::from(number),
+            cgroup_id: 2,
+            cgroup: Some(cgroup.into()),
+            waiting: 0,
+            holders: Vec::new(),
+        });
+        self
+    }
+
+    /// A probe that sees this laptop.
+    pub fn probe(&self) -> FakeProbe {
+        let snapshot = self.state().snapshot.clone();
+        FakeProbe {
+            linux: self.clone(),
+            snapshot: Snapshot { processes: Vec::new(), listeners: Vec::new(), ..snapshot },
+        }
+    }
+
+    /// A sensor that reports the projects in [`State::knocking`] while they are attended.
+    pub fn sensor(&self) -> FakeSensor {
+        FakeSensor { linux: self.clone(), attended: Vec::new() }
+    }
+
+    fn end(state: &mut State, pids: &[u32]) {
+        state.snapshot.processes.retain(|process| !pids.contains(&process.key.pid));
+        state.snapshot.listeners.retain(|listener| {
+            listener.holders.is_empty() || listener.holders.iter().any(|holder| !pids.contains(&holder.pid))
+        });
+    }
+
+    fn running<'a>(state: &'a mut State, project: &ProjectId) -> Result<&'a mut Unit, SupervisorError> {
+        state
+            .units
+            .iter_mut()
+            .find(|unit| unit.project == *project)
+            .ok_or_else(|| SupervisorError::NotRunning(project.clone()))
+    }
+}
+
+/// Fills in a process that was just added with [`FakeLinux::process`].
+#[derive(Debug)]
+pub struct ProcessBuilder<'a> {
+    linux: &'a FakeLinux,
+    pid: u32,
+}
+
+impl ProcessBuilder<'_> {
+    fn change(self, change: impl FnOnce(&mut Process, &mut ProcessDetails)) -> Self {
+        let mut state = self.linux.state();
+        let State { snapshot, details, .. } = &mut *state;
+        let process = snapshot.processes.iter_mut().find(|process| process.key.pid == self.pid);
+        if let Some(process) = process {
+            change(process, details.entry(process.key).or_default());
+        }
+        drop(state);
+        self
+    }
+
+    /// The command line.
+    pub fn args(self, args: &[&str]) -> Self {
+        self.change(|_, details| details.args = args.iter().map(|&arg| arg.to_owned()).collect())
+    }
+
+    /// The program file.
+    pub fn exe(self, path: &str) -> Self {
+        self.change(|_, details| details.exe = Some(path.into()))
+    }
+
+    /// The working folder.
+    pub fn cwd(self, path: &str) -> Self {
+        self.change(|_, details| details.cwd = Some(path.into()))
+    }
+
+    /// The AI tool that left its mark.
+    pub fn agent(self, agent: Agent) -> Self {
+        self.change(|_, details| details.agent = Some(agent))
+    }
+
+    /// The owner.
+    pub fn uid(self, uid: u32) -> Self {
+        self.change(|process, _| process.uid = uid)
+    }
+
+    /// A terminal, shared with every process in the same session.
+    pub fn terminal(self, session: u32) -> Self {
+        self.change(|process, _| {
+            process.has_terminal = true;
+            process.session = session;
+        })
+    }
+
+    /// The process group.
+    pub fn group(self, group: u32) -> Self {
+        self.change(|process, _| process.group = group)
+    }
+
+    /// Memory and the part of it that is shared, in MB, and processor use in percent of one core.
+    pub fn uses(self, resident_mb: u64, shared_mb: u64, cpu: f32) -> Self {
+        self.change(|process, _| {
+            process.resident = resident_mb << 20;
+            process.shared = shared_mb << 20;
+            process.cpu = cpu;
+        })
+    }
+
+    /// How long ago it started.
+    pub fn age(self, age: Duration) -> Self {
+        self.change(|process, _| process.started_at = sample_time() - age)
+    }
+}
+
+/// Sees what [`FakeLinux`] has, as of its last refresh.
+#[derive(Debug)]
+pub struct FakeProbe {
+    linux: FakeLinux,
+    snapshot: Snapshot,
+}
+
+impl Probe for FakeProbe {
+    fn refresh(&mut self) -> Result<(), ProbeError> {
+        self.snapshot = self.linux.state().snapshot.clone();
+        Ok(())
+    }
+
+    fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    fn details(&self, process: ProcessKey) -> Option<Arc<ProcessDetails>> {
+        self.linux.state().details.get(&process).cloned().map(Arc::new)
+    }
+
+    fn visitors(&self, ports: &[Port]) -> Result<BTreeMap<Port, u32>, ProbeError> {
+        let state = self.linux.state();
+        Ok(ports.iter().map(|&port| (port, state.visitors.get(&port).copied().unwrap_or(0))).collect())
+    }
+}
+
+/// Reports the projects in [`State::knocking`] that it attends.
+#[derive(Debug)]
+pub struct FakeSensor {
+    linux: FakeLinux,
+    attended: Vec<ProjectId>,
+}
+
+impl VisitSensor for FakeSensor {
+    fn attend(&mut self, project: &ProjectId, _cgroup_id: u64) -> Result<(), ProbeError> {
+        self.release(project);
+        self.attended.push(project.clone());
+        Ok(())
+    }
+
+    fn release(&mut self, project: &ProjectId) {
+        self.attended.retain(|other| other != project);
+    }
+
+    fn visited(&mut self) -> Result<Vec<ProjectId>, ProbeError> {
+        let state = self.linux.state();
+        Ok(self.attended.iter().filter(|project| state.knocking.contains(project)).cloned().collect())
+    }
+}
+
+impl Supervisor for FakeLinux {
+    fn start(&self, project: &Project) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push(format!("start {}", project.id));
+        if state.units.iter().any(|unit| unit.project == project.id) {
+            return Err(SupervisorError::AlreadyRunning(project.id.clone()));
+        }
+        state.failures.retain(|exit| exit.project != project.id);
+        state.next += 1;
+        let pid = state.next;
+        state.units.push(Unit {
+            project: project.id.clone(),
+            cgroup_id: u64::from(pid) + 1_000_000,
+            frozen: false,
+            pids: vec![pid],
+            memory: 100 << 20,
+            swapped: 0,
+            cpu_usec: 0,
+        });
+        let silent = state.silent;
+        drop(state);
+        self.process(pid, 900, "node").cwd(&project.dir.to_string_lossy()).age(Duration::ZERO);
+        if let Some(port) = project.port.filter(|_| !silent) {
+            self.listen(pid, port.get());
+        }
+        Ok(())
+    }
+
+    fn stop(&self, project: &ProjectId, how: Stop) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push(format!("stop {project}{}", if how == Stop::Now { " now" } else { "" }));
+        let pids = Self::running(&mut state, project)?.pids.clone();
+        state.units.retain(|unit| unit.project != *project);
+        Self::end(&mut state, &pids);
+        Ok(())
+    }
+
+    fn sleep(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push(format!("sleep {project}"));
+        let watcher_works = state.watcher_works;
+        let unit = Self::running(&mut state, project)?;
+        if !watcher_works {
+            return Err(SupervisorError::NoWatcher("the test said so".into()));
+        }
+        unit.frozen = true;
+        Ok(())
+    }
+
+    fn wake(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push(format!("wake {project}"));
+        Self::running(&mut state, project)?.frozen = false;
+        Ok(())
+    }
+
+    fn ensure_watcher(&self) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push("ensure watcher".to_owned());
+        if state.watcher_works { Ok(()) } else { Err(SupervisorError::NoWatcher("the test said so".into())) }
+    }
+
+    fn reclaim(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push(format!("reclaim {project}"));
+        let unit = Self::running(&mut state, project)?;
+        unit.swapped += unit.memory;
+        unit.memory = 0;
+        Ok(())
+    }
+
+    fn units(&self) -> Result<Vec<Unit>, SupervisorError> {
+        Ok(self.state().units.clone())
+    }
+
+    fn failures(&self) -> Result<Vec<Exit>, SupervisorError> {
+        let mut state = self.state();
+        state.calls.push("failures".to_owned());
+        Ok(state.failures.clone())
+    }
+
+    fn log_tail(&self, project: &ProjectId, lines: usize) -> Result<Vec<String>, SupervisorError> {
+        let state = self.state();
+        let log = state.logs.get(project).cloned().unwrap_or_default();
+        Ok(log[log.len().saturating_sub(lines)..].to_vec())
+    }
+
+    fn log_path(&self, project: &ProjectId) -> PathBuf {
+        PathBuf::from(HOME).join(".local/state/pup-kennel/logs").join(format!("{project}.log"))
+    }
+
+    fn forget(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        let mut state = self.state();
+        state.calls.push(format!("forget {project}"));
+        state.logs.remove(project);
+        Ok(())
+    }
+}
+
+impl Terminator for FakeLinux {
+    fn terminate(&self, targets: &[ProcessKey], _grace: Duration) -> Result<(), TerminateError> {
+        let mut state = self.state();
+        let mut pids: Vec<u32> = targets
+            .iter()
+            .filter(|target| {
+                state.snapshot.process(target.pid).is_some_and(|process| process.key == **target)
+            })
+            .map(|target| target.pid)
+            .collect();
+        pids.sort_unstable();
+        let list: Vec<String> = pids.iter().map(ToString::to_string).collect();
+        state.calls.push(format!("terminate {}", list.join(" ")));
+        if let Some(&foreign) =
+            pids.iter().find(|&&pid| state.snapshot.process(pid).is_some_and(|process| process.uid != UID))
+        {
+            return Err(TerminateError::NotAllowed(foreign));
+        }
+        let survivor = pids.iter().copied().find(|pid| state.immortal.contains(pid));
+        pids.retain(|pid| Some(*pid) != survivor);
+        Self::end(&mut state, &pids);
+        survivor.map_or(Ok(()), |pid| Err(TerminateError::Survived(pid)))
+    }
+}
+
+/// Folders that are known in advance: every folder under `/home/ali/Dev/<name>` belongs to the project
+/// `<name>`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FakeFolders;
+
+impl Folders for FakeFolders {
+    fn root_of(&self, dir: &Path) -> Option<PathBuf> {
+        let dev = Path::new(HOME).join("Dev");
+        let name = dir.strip_prefix(&dev).ok()?.components().next()?;
+        Some(dev.join(name))
+    }
+
+    fn name_of(&self, root: &Path) -> String {
+        root.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    fn exists(&self, dir: &Path) -> bool {
+        !dir.ends_with("missing")
+    }
+}
+
+/// A clock that moves only when somebody waits, so tests with long waits end at once.
+#[derive(Clone, Debug, Default)]
+pub struct FakeClock {
+    time: Arc<Mutex<Duration>>,
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Duration {
+        *self.time.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pause(&self, time: Duration) {
+        *self.time.lock().unwrap_or_else(PoisonError::into_inner) += time;
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+/// The laptop from the design drawing: three projects, two dev servers left running, and Chrome.
+pub fn demo_overview() -> Overview {
+    let now = sample_time();
+    let hours = |hours: u64| now - Duration::from_secs(hours * 3600);
+    let stray_key = |pid: u32| ProcessKey { pid, start_ticks: u64::from(pid) * 100 };
+    let ledgerly = project("Ledgerly", "npm run dev", 3000);
+    let portfolio = project("Portfolio", "npm run dev", 5173);
+    let payrollx = project("PayrollX server", "npm start", 8080);
+    let machine = Machine {
+        cores: 8,
+        cpu: 18.0,
+        memory: Usage { used: 12_026_000_000, total: 16 << 30 },
+        swap: Usage { used: 220 << 20, total: 4 << 30 },
+        pressure: Pressure { cpu: 1.2, memory: 0.0, io: 0.3 },
+        disk: Usage { used: 312 << 30, total: 476 << 30 },
+        disk_traffic: Throughput { incoming: 1_200_000, outgoing: 400_000 },
+        network: Throughput { incoming: 350_000, outgoing: 42_000 },
+        temperature: Some(58.0),
+        battery: Some(Battery {
+            percent: 64,
+            state: BatteryState::Discharging,
+            watts: Some(14.2),
+            left: Some(Duration::from_secs(130 * 60)),
+        }),
+    };
+    let stray =
+        |pid: u32, name: &str, number: u16, command: &str, origin: Origin, since, cpu, memory_mb: u64| {
+            Stray {
+                key: stray_key(pid),
+                name: name.to_owned(),
+                dir: PathBuf::from(HOME).join("Dev").join(name),
+                command: command.to_owned(),
+                ports: vec![port(number)],
+                origin,
+                since,
+                left_running: true,
+                cpu,
+                memory: memory_mb << 20,
+                processes: vec![stray_key(pid), stray_key(pid + 1)],
+                saved_as: None,
+            }
+        };
+    let row = |number: u16, reach: Reach, name: &str, kind: HolderKind| PortRow {
+        port: port(number),
+        reach,
+        holder: Holder { name: name.to_owned(), kind },
+        label: None,
+    };
+    let group = |kind: GroupKind, name: &str, memory: u64, cpu: f32, processes: usize| AppGroup {
+        kind,
+        name: name.to_owned(),
+        memory,
+        cpu,
+        processes,
+    };
+    let system = |command: &str| HolderKind::System { stop_command: Some(command.to_owned()) };
+    Overview {
+        taken_at: now,
+        headline: Headline {
+            mood: Mood::Calm,
+            topic: Topic::Memory,
+            text: "All calm. Memory is the one to watch: Chrome holds 4.1 of your 16 GB.".to_owned(),
+        },
+        machine,
+        projects: vec![
+            ProjectView {
+                project: ledgerly.clone(),
+                state: ProjectState::Awake,
+                ports: vec![port(3000)],
+                since: Some(hours(2)),
+                cpu: 2.0,
+                memory: 470 << 20,
+                swapped: 0,
+                port_taken_by: None,
+            },
+            ProjectView {
+                project: portfolio.clone(),
+                state: ProjectState::Asleep,
+                ports: vec![port(5173)],
+                since: Some(hours(26)),
+                cpu: 0.0,
+                memory: 3 << 20,
+                swapped: 310 << 20,
+                port_taken_by: None,
+            },
+            ProjectView {
+                project: payrollx,
+                state: ProjectState::Off,
+                ports: Vec::new(),
+                since: None,
+                cpu: 0.0,
+                memory: 0,
+                swapped: 0,
+                port_taken_by: None,
+            },
+        ],
+        strays: vec![
+            stray(
+                7100,
+                "debate-lab",
+                3001,
+                "npm run dev",
+                Origin::Agent(Agent::ClaudeCode),
+                hours(3),
+                4.0,
+                612,
+            ),
+            stray(7200, "IntentLedger", 4000, "npm start", Origin::Unknown, hours(27), 0.0, 148),
+        ],
+        ports: vec![
+            row(631, Reach::ThisLaptop, "Printing", system("sudo systemctl stop cups")),
+            row(3000, Reach::Network, "Ledgerly", HolderKind::Project(ledgerly.id.clone())),
+            row(3001, Reach::Network, "debate-lab", HolderKind::Stray(stray_key(7100))),
+            row(4000, Reach::ThisLaptop, "IntentLedger", HolderKind::Stray(stray_key(7200))),
+            row(5173, Reach::ThisLaptop, "Portfolio", HolderKind::Project(portfolio.id.clone())),
+            row(5432, Reach::ThisLaptop, "PostgreSQL", system("sudo systemctl stop postgresql")),
+        ],
+        groups: vec![
+            group(GroupKind::App, "Chrome", 4_402_000_000, 21.0, 34),
+            group(GroupKind::System, "Linux and the rest", 2_792_000_000, 6.0, 187),
+            group(GroupKind::App, "VS Code", 2_040_000_000, 9.0, 21),
+            group(GroupKind::App, "Slack", 1_503_000_000, 1.0, 9),
+            group(GroupKind::Stray(stray_key(7100)), "debate-lab", 612 << 20, 4.0, 4),
+            group(GroupKind::Project(ledgerly.id), "Ledgerly", 470 << 20, 2.0, 5),
+            group(GroupKind::Stray(stray_key(7200)), "IntentLedger", 148 << 20, 0.0, 2),
+            group(GroupKind::Project(portfolio.id), "Portfolio", 3 << 20, 0.0, 4),
+        ],
+    }
+}

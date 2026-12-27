@@ -1,0 +1,196 @@
+# Pup Kennel: design
+
+Pup Kennel is a small Linux app that shows what a laptop is running, and starts, sleeps and stops a
+developer's projects in one click. This file holds the decisions behind the code. When the code and this
+file disagree, one of them has a bug.
+
+## Promises
+
+| Promise | Limit |
+| --- | --- |
+| The window opens at once, with real content | under 100 ms |
+| It stays small | under 30 MB of memory |
+| Looking at everything again is cheap | under 3 ms for a full refresh |
+| It is quiet while open | under 1% of one core |
+| A sleeping project wakes on a visit | under 150 ms |
+| Forced stop frees the port | under 100 ms |
+| No root, ever | Kennel shows the `sudo` command instead of asking for a password |
+| No network calls, no telemetry | nothing leaves the laptop |
+| Closing the app stops nothing | systemd runs the projects, not the window |
+
+## Parts
+
+```text
+crates/core     nouns, rules, saved projects, use cases. Knows nothing about Linux APIs
+crates/probe    reads processes, ports and laptop numbers from the kernel      (implements core's Probe, VisitSensor)
+crates/runner   starts, freezes, wakes and stops projects through systemd      (implements core's Supervisor, Terminator)
+crates/cli      the `kennel` command, and `kennel watch`, the wake-up service
+crates/app      the Slint window
+```
+
+Dependencies point to `core`. `probe` and `runner` do not know each other. `cli` and `app` put the parts
+together and hold no rules of their own, so both behave the same.
+
+There is no daemon. A project is a systemd user service. The only background process of Kennel is
+`kennel watch`, and it exists only while a project sleeps or waits for automatic sleep.
+
+No crate contains `unsafe` code of its own. System calls go through `rustix`.
+
+## Running a project
+
+**Unit.** `kennel-<id>.service` in `app-pupkennel.slice`, created as a transient unit over D-Bus. So its cgroup
+folder is `/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/app-pupkennel.slice/kennel-<id>.service`.
+
+**Command.** The user's own shell runs it, as `$SHELL -c '<command>'`, so it means the same as in a terminal.
+Aliases do not work, because the shell is not interactive. systemd must not expand `$` or `%` in it
+(`ExecStartEx` with `no-env-expand`).
+
+**Environment.** Node version managers live in the interactive startup files of the shell, and a program
+started from the menu never sees those. So Kennel asks the login shell once, in the project's folder, for its
+environment and keeps the answer in `$XDG_RUNTIME_DIR/pup-kennel/env/` (mode 0600, memory only, gone at
+logout). The answer is thrown away when a startup file or a version file such as `.nvmrc` changes. If the shell
+does not answer within 5 seconds, the project starts with the session's environment and its log says so. Marks
+of AI tools and of Kennel itself never reach a project.
+
+**Input.** A pipe that never ends. With `/dev/null`, Create React App, esbuild and Tailwind stop at once,
+because they take the end of input as a goodbye.
+
+**Output.** Appended to `~/.local/state/pup-kennel/logs/<id>.log`. Each start writes a line
+`== Started 2026-12-27 05:48:12: npm run dev`. The file is cut to its last 1 MB when it is over 10 MB, at a start
+and by the watcher. Folders are 0700 and files 0600, because logs may hold secrets.
+
+**Port.** The saved port is what the project normally uses. Kennel does not pass it on. Before a start, Kennel
+checks who holds that port, because many dev servers quietly take the next free one.
+
+**Stop.** SIGTERM to every process of the unit, SIGKILL after 5 seconds, or after 20 seconds for containers.
+Stopping the whole cgroup matters: killing only the process on the port left 4 of 5 processes of an
+`npm run dev` behind. "Force stop" sends SIGKILL at once.
+
+**States.**
+
+| State | When |
+| --- | --- |
+| Off | no unit, and nothing runs in its folder |
+| Starting | the unit runs, but nothing listens yet |
+| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. For containers: its saved port is open, whoever holds it |
+| Asleep | the unit's cgroup is frozen |
+| Elsewhere | no unit, but a dev server runs in its folder with its port or its command |
+| Failed | the last run ended with an error |
+| Folder missing | the folder is gone |
+
+## Sleep
+
+Sleep freezes the unit's cgroup (`FreezeUnit`). The processes get no processor time and keep their port,
+memory and open files. After a minute asleep, `memory.reclaim` moves the memory to swap, if there is enough
+free swap.
+
+A frozen server cannot answer, but the kernel still accepts connections for it. `kennel watch` looks every
+50 ms and thaws the project when
+
+- a connection waits in the listener's queue, or
+- a connection that was already open when the project fell asleep receives at least 100 bytes at once. Browsers
+  reuse open connections, and those never show up in the queue. The limit keeps out the live-reload pings of an
+  open tab, which are 6 to 50 bytes.
+
+A project must never sleep without a running watcher, because it would hang for everybody. So `sleep` starts the
+watcher first, checks again after freezing, and wakes the project if there is none. Whatever ends the watcher
+also wakes every sleeping project.
+
+Automatic sleep is off until it is turned on per project. The project then sleeps after the chosen minutes with
+no visitor connected and less than 2% processor use. Projects that start containers can't sleep, because the
+containers run outside the unit.
+
+## Ports
+
+A listening socket carries the number of the cgroup that opened it, and that is the inode number of the unit's
+folder. So the owner of a project's port is known without reading `/proc/<pid>/fd`.
+
+**Closing a port** depends on the holder:
+
+| Holder | What happens |
+| --- | --- |
+| A project that Kennel runs | the project is stopped |
+| A dev server outside Kennel | the whole command that somebody typed is stopped |
+| Another program of the user | Kennel asks once, then stops that program |
+| A program of the system or of another user | nothing. Kennel shows the exact command, such as `sudo systemctl stop postgresql` |
+
+The whole command is the holder, then its parents for as long as they are helpers of the same project (package
+runners, `sh -c`, runtimes, `make` and the like) with a single child, and then every descendant of the topmost
+one. It never includes an interactive shell, a terminal, an editor, an AI tool or anything of the desktop.
+
+Each process gets SIGTERM and 2 seconds, then SIGKILL, through a pidfd that was checked against the start time.
+Then Kennel waits up to 1 second for the port and reports who took it if it is taken again.
+
+## Dev servers outside Kennel
+
+A dev server is a listener of the user whose program is a language runtime or was built inside the project, and
+whose folder belongs to a project under the home folder. The name comes from `package.json`, `Cargo.toml` or the
+folder. The command is what somebody typed, so `npm run dev` and not `node …/next-server`.
+
+It was **left running** when nobody who started it is there any more (no open terminal, editor, `tmux` or AI
+tool among its ancestors), nobody is connected to it, and it runs for at least 2 minutes. Who started it comes
+from the mark that AI tools leave in the environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`,
+`GEMINI_CLI`, `AI_AGENT`). Kennel looks only for the names of these marks. It never keeps, shows or logs
+anything else from another program's environment.
+
+Every dev server outside Kennel can be saved as a project with everything filled in.
+
+## The laptop
+
+Processes are grouped by project, by dev server and by app. An app is the topmost process below the desktop or
+a shell, with all its descendants. Everything of the system and the desktop is one group, "Linux and the rest".
+Memory of a group is the private memory of its processes plus the largest shared part, so shared pages count
+once.
+
+One sentence says what matters. The first rule that fits wins:
+
+| Mood | Rule | Sentence |
+| --- | --- | --- |
+| Strained | memory pressure of 10% or more, or less than 5% free | Memory is full: Chrome holds 9.2 of your 16 GB. |
+| Strained | 95 °C or more | Your laptop is very hot, 96 °C. Chrome works the hardest. |
+| Strained | less than 2% or 2 GB of disk free | Your disk is full. Only 1.4 GB is left. |
+| Watch | memory 85% used or more | Memory is getting full: Chrome holds 6.3 of your 16 GB. |
+| Watch | processor at 80% or more | Ledgerly keeps the processor busy: 6.1 of your 8 cores. |
+| Watch | 85 °C or more | Your laptop is hot, 88 °C. Chrome works the hardest. |
+| Watch | less than 5% of disk free | Your disk is nearly full. 18 GB is left. |
+| Watch | battery at 15% or less, and discharging | Battery at 12%, about 25 min left. |
+| Watch | dev servers left running hold 500 MB or more | 2 dev servers were left running. They hold 760 MB. |
+| Calm | memory 60% used or more | All calm. Memory is the one to watch: Chrome holds 4.1 of your 16 GB. |
+| Calm | otherwise | All calm. Chrome uses the most memory, 4.1 of your 16 GB. |
+
+A new topic must hold for three looks in a row before the sentence changes, so it does not flicker.
+
+## Saved projects
+
+`~/.config/pup-kennel/projects.toml`, readable and editable by hand:
+
+```toml
+version = 1
+
+[[project]]
+id = "ledgerly"
+name = "Ledgerly"
+dir = "/home/ali/Dev/ledgerly"
+command = "npm run dev"
+port = 3000
+auto_sleep_minutes = 30
+
+[port_names]
+5432 = "database"
+
+[settings]
+tray_icon = false
+```
+
+Changes take a lock, read the file again, and replace it in one step. A file with a mistake is reported with its
+line and never overwritten. `kennel import` reads the names saved by pup-portman into `port_names`.
+
+## Words
+
+The window and the terminal use the same words, from `core::words` and the error types.
+
+- Short, plain sentences in sentence case. Say what happened and what to do next. No blame, no apology.
+- Awake, asleep and off are the states. Start, Open, Sleep, Wake, Restart and Stop are the actions, and an action
+  keeps its name everywhere.
+- Say "processor" and "memory", not CPU and RAM. Say "port 3000", not "TCP/3000".
+- No jargon in front of people: not cgroup, unit, PID, daemon, SIGTERM or freeze. `kennel doctor` may use them.
