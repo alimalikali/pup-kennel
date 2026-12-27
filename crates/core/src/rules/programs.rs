@@ -155,10 +155,9 @@ pub fn program<'a>(name: &'a str, details: &'a ProcessDetails) -> &'a str {
 
 /// The title that a program wrote over its command line, such as `next-server (v15.1.0)`.
 pub fn title(args: &[String]) -> Option<&str> {
-    match args {
-        [title] if title.contains(' ') => Some(title),
-        _ => None,
-    }
+    let [title] = args else { return None };
+    // A path can have spaces too.
+    title.split_once(' ').filter(|(word, _)| !word.contains('/')).map(|_| title.as_str())
 }
 
 /// What a runtime runs: `manage.py` for `python3 -u manage.py runserver`, `uvicorn` for `python3 -m uvicorn`.

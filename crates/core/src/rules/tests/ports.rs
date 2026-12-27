@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     HolderKind, PortRow, ProcessKey, Reach,
-    testing::{FakeLinux, UID, port, project},
+    testing::{FakeFolders, FakeLinux, UID, port, project},
 };
 
 fn rows(linux: &FakeLinux) -> Vec<PortRow> {
@@ -160,7 +160,7 @@ fn the_desktop_itself_is_not_offered_for_closing() {
 #[test]
 fn a_port_shows_the_name_that_was_saved_for_it() {
     let names = BTreeMap::from([(port(5432), "data\nbase".to_owned())]);
-    let overview = look_with(&laptops::services(), &[], &names);
+    let overview = look_with(&laptops::services(), &[], &names, &FakeFolders);
     let labels: Vec<_> = overview.ports.iter().map(|row| (row.port.get(), row.label.as_deref())).collect();
     assert_eq!(labels, [(53, None), (5432, Some("data base")), (6379, None)]);
 }

@@ -6,7 +6,7 @@ use super::{
     strays::Strays,
     sums::Sums,
 };
-use crate::{AppGroup, GroupKind, ProjectId};
+use crate::{AppGroup, GroupKind, ProjectId, Stray};
 
 /// An app without a name that people know must hold this much to be listed. Otherwise dozens of small
 /// helpers would hide what matters.
@@ -75,7 +75,7 @@ pub fn groups(look: &Look<'_>, strays: &Strays, owners: &[Owner]) -> Vec<AppGrou
     let mut groups: Vec<AppGroup> = projects(look).collect();
     groups.extend(strays.list.iter().map(|stray| AppGroup {
         kind: GroupKind::Stray(stray.key),
-        name: stray.name.clone(),
+        name: stray_name(look, stray),
         memory: stray.memory,
         cpu: stray.cpu,
         processes: stray.processes.len(),
@@ -112,6 +112,11 @@ fn projects<'a>(look: &'a Look<'_>) -> impl Iterator<Item = AppGroup> + 'a {
 pub fn project_name(look: &Look<'_>, id: &ProjectId) -> String {
     let project = look.facts.projects.iter().find(|project| project.id == *id);
     project.map_or_else(|| id.to_string(), |project| project.name.clone())
+}
+
+/// The name of a dev server: the one it was saved with, if it was.
+pub fn stray_name(look: &Look<'_>, stray: &Stray) -> String {
+    stray.saved_as.as_ref().map_or_else(|| stray.name.clone(), |id| project_name(look, id))
 }
 
 struct App {

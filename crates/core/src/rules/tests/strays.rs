@@ -1,12 +1,17 @@
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use super::{
     laptops::{self, LEDGERLY, NODE},
-    look, numbers, pids,
+    look, look_with, numbers, pids,
 };
 use crate::{
     Agent, Origin, ProjectState, Stray,
-    testing::{FakeLinux, port, project},
+    testing::{FakeFolders, FakeLinux, port, project},
+    traits::Folders,
 };
 
 /// The only dev server on a laptop.
@@ -203,15 +208,50 @@ fn two_projects_in_one_repository_are_told_apart() {
     assert_eq!(commands, ["cd web && npm run dev", "cd api && npm run dev"], "from the project folder");
 }
 
+/// Projects inside other projects, as in a repository with several packages.
+struct Packages<'a>(&'a [&'a str]);
+
+impl Folders for Packages<'_> {
+    fn root_of(&self, dir: &Path) -> Option<PathBuf> {
+        let around = self.0.iter().filter(|root| dir.starts_with(root));
+        around.max_by_key(|root| root.len()).map(PathBuf::from)
+    }
+
+    fn name_of(&self, root: &Path) -> String {
+        FakeFolders.name_of(root)
+    }
+
+    fn exists(&self, _dir: &Path) -> bool {
+        true
+    }
+}
+
 #[test]
 fn projects_with_the_same_name_show_where_they_are() {
     let linux = FakeLinux::new();
-    for (pid, dir) in [(3000, "/home/ali/Dev/a"), (3001, "/home/ali/Dev/b"), (3002, "/home/ali/Dev/b")] {
+    let folders = ["/home/ali/shop/web", "/home/ali/blog/web", "/home/ali/blog/web", "/home/ali/api"];
+    for (pid, dir) in (3000..).zip(folders) {
         linux.process(pid, 900, "node").args(&["node", "server.js"]).exe(NODE).cwd(dir);
         linux.listen(pid, pid as u16);
     }
-    let names: Vec<String> = look(&linux, &[]).strays.into_iter().map(|stray| stray.name).collect();
-    assert_eq!(names, ["a", "b", "b"], "the same folder twice is no reason");
+    let strays = look_with(&linux, &[], &BTreeMap::new(), &Packages(&folders)).strays;
+    let names: Vec<&str> = strays.iter().map(|stray| stray.name.as_str()).collect();
+    assert_eq!(names, ["web (shop)", "web (blog)", "web (blog)", "api"]);
+}
+
+#[test]
+fn a_command_for_a_whole_repository_is_one_dev_server() {
+    let linux = laptops::two_servers_under_concurrently();
+    let packages = Packages(&["/home/ali/Dev/shop", "/home/ali/Dev/shop/api", "/home/ali/Dev/shop/web"]);
+    let strays = look_with(&linux, &[], &BTreeMap::new(), &packages).strays;
+    assert_eq!((strays.len(), strays[0].command.as_str()), (1, "npm run dev"));
+    assert_eq!(strays[0].dir, Path::new("/home/ali/Dev/shop"));
+
+    // The same servers with nothing in common but the tool that started them.
+    let strangers = Packages(&["/home/ali/Dev/shop/api", "/home/ali/Dev/shop/web"]);
+    let strays = look_with(&linux, &[], &BTreeMap::new(), &strangers).strays;
+    let tops: Vec<u32> = strays.iter().map(|stray| stray.key.pid).collect();
+    assert_eq!(tops, [3011, 3021]);
 }
 
 #[test]

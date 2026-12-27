@@ -18,15 +18,20 @@ use super::{Facts, assemble};
 use crate::{
     Overview, Port, Project, Stray,
     testing::{FakeFolders, FakeLinux, HOME, UID},
-    traits::Probe,
+    traits::{Folders, Probe},
 };
 
 /// What Kennel says about a pretend laptop with these saved projects.
 fn look(linux: &FakeLinux, projects: &[Project]) -> Overview {
-    look_with(linux, projects, &BTreeMap::new())
+    look_with(linux, projects, &BTreeMap::new(), &FakeFolders)
 }
 
-fn look_with(linux: &FakeLinux, projects: &[Project], port_names: &BTreeMap<Port, String>) -> Overview {
+fn look_with(
+    linux: &FakeLinux,
+    projects: &[Project],
+    port_names: &BTreeMap<Port, String>,
+    folders: &dyn Folders,
+) -> Overview {
     let mut probe = linux.probe();
     probe.refresh().unwrap();
     let state = linux.state();
@@ -36,7 +41,7 @@ fn look_with(linux: &FakeLinux, projects: &[Project], port_names: &BTreeMap<Port
         units.iter().map(|unit| (unit.project.clone(), unit.cpu_usec as f32)).collect();
     assemble(&Facts {
         probe: &probe,
-        folders: &FakeFolders,
+        folders,
         projects,
         port_names,
         units: &units,

@@ -1,6 +1,6 @@
 use super::{
     app_names::app_name,
-    groups::{Owner, project_name},
+    groups::{Owner, project_name, stray_name},
     look::Look,
     names,
     strays::Strays,
@@ -33,8 +33,7 @@ fn holder(look: &Look<'_>, strays: &Strays, owners: &[Owner], listener: &Listene
     }
     let mine = || look.holders(listener).filter(|&place| look.is_mine(place));
     if let Some(stray) = mine().find_map(|place| strays.of(place)) {
-        let name = stray.saved_as.as_ref().map_or_else(|| stray.name.clone(), |id| project_name(look, id));
-        return Holder { name, kind: HolderKind::Stray(stray.key) };
+        return Holder { name: stray_name(look, stray), kind: HolderKind::Stray(stray.key) };
     }
     let app = mine().find_map(|place| match owners[place] {
         Owner::App(top) => Some(top),

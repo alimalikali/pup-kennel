@@ -42,7 +42,10 @@ const COMMON_FOLDERS: [&str; 26] = [
 
 /// The name that people know the app by, if the kernel's name of the process is enough to tell.
 pub fn known_name(look: &Look<'_>, top: usize) -> Option<&'static str> {
+    let starter = look.tree.parent(top).map_or("", |parent| &look.at(parent).name);
     match look.quick_role(top) {
+        // Whatever runs in a container belongs to Docker, also when it runs as the same user.
+        _ if starter.starts_with("containerd-shim") => Some("Docker"),
         Role::Terminal | Role::Prompt => Some("Terminal"),
         Role::Agent(Agent::ClaudeCode) => Some("Claude Code"),
         Role::Agent(Agent::Codex) => Some("Codex"),
@@ -76,7 +79,8 @@ fn name_from_files(look: &Look<'_>, place: usize, details: &ProcessDetails) -> S
     let program = program(&look.at(place).name, details);
     let lower_program = lower(program);
     let short = bare(&lower_program);
-    if let Some(name) = names::app(short).or_else(|| editor_by_path(details)) {
+    let known_service = || names::service(short).or_else(|| names::service(&lower_program));
+    if let Some(name) = names::app(short).or_else(|| editor_by_path(details)).or_else(known_service) {
         return name.to_owned();
     }
     let runs_scripts = known(&lower_program) == Some(Known::Runtime) || short == "electron";

@@ -36,6 +36,11 @@ fn projects_and_dev_servers_have_groups_of_their_own() {
         groups.iter().map(|group| (group.name.as_str(), group.memory >> 20, group.processes)).collect();
     assert_eq!(found, [("Ledgerly", 300, 2), ("ledgerly", 210, 5), ("Linux and the rest", 90, 2)]);
     assert_eq!(groups[0].cpu, 12.0);
+    assert_eq!(
+        names(&self::groups(&laptops::npm_in_a_terminal()))[0],
+        "Ledgerly",
+        "the name of the saved project"
+    );
 }
 
 #[test]
@@ -101,6 +106,7 @@ fn apps_have_the_names_that_people_know() {
         ("node", laptops::NODE, &["node", "scripts/seed.js"], laptops::LEDGERLY, "ledgerly"),
         ("cargo", "/home/ali/.cargo/bin/cargo", &["cargo", "build"], "/home/ali/Dev/api", "api"),
         ("node", laptops::NODE, &["node"], "/home/ali", "Node"),
+        ("redis-server", "/usr/bin/redis-server", &["redis-server *:6379"], "/home/ali", "Redis"),
     ] {
         assert_eq!(named(name, exe, args, cwd), expected, "{name} {args:?}");
     }
@@ -124,4 +130,12 @@ fn a_sandbox_around_an_app_is_not_the_app() {
     linux.process(3001, 3000, "bwrap").args(&["bwrap", "--args", "40"]).exe("/usr/bin/bwrap").uses(1, 0, 0.0);
     linux.process(3002, 3001, "secrets").exe("/app/bin/secrets").uses(90, 0, 0.0);
     assert_eq!(names(&groups(&linux)), ["Secrets", "Linux and the rest"]);
+}
+
+#[test]
+fn a_container_that_runs_as_the_user_is_docker() {
+    let linux = FakeLinux::new();
+    linux.process(700, 1, "containerd-shim").uid(0).uses(12, 0, 0.0);
+    linux.process(3000, 700, "node").args(&["node", "/app/server.js"]).exe("/usr/local/bin/node").cwd("/app");
+    assert_eq!(names(&groups(&linux)), ["Docker", "Linux and the rest"]);
 }

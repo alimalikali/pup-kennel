@@ -66,6 +66,8 @@ fn python_programs_start_from_their_environment() {
 fn a_command_from_a_folder_below_says_so() {
     let below = "/home/ali/Dev/ledgerly/my api";
     assert_eq!(command(NODE, &["node", "server.js"], below), "cd 'my api' && node server.js");
+    let program = "/home/ali/Dev/ledgerly/my api/serve";
+    assert_eq!(command(program, &[program], below), "cd 'my api' && ./serve", "a path is not a title");
 }
 
 #[test]
