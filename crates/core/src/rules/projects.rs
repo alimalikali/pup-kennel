@@ -33,22 +33,21 @@ fn running(look: &Look<'_>, project: &Project, unit: &Unit) -> ProjectView {
     let listeners = look.listeners().iter();
     let mut ports: Vec<Port> =
         listeners.filter(|listener| is_own(listener)).map(|listener| listener.port).collect();
+    let opens_own = ports.iter().any(|&port| is_for_visitors(port, project.port));
     let in_containers = is_in_containers(project, unit, look.listeners());
-    let by_containers = project
-        .port
-        .filter(|&port| in_containers && look.listeners().iter().any(|listener| listener.port == port));
+    // Docker is not always seen as the holder. But when the project opens a port itself, somebody else may
+    // have taken the saved one.
+    let by_containers = project.port.filter(|&port| {
+        let mut holders = look.listeners().iter().filter(|listener| listener.port == port);
+        in_containers && holders.any(|listener| !opens_own || is_for_container(listener))
+    });
     ports.extend(by_containers);
     main_first(&mut ports, project.port, &project.command);
     let taken_at = look.facts.probe.snapshot().taken_at;
     let places = unit.pids.iter().filter_map(|&pid| look.tree.place(pid));
     let since = places.map(|place| look.at(place).started_at).min().unwrap_or(taken_at);
     let is_settled = taken_at.duration_since(since).unwrap_or_default() >= SETTLED_AFTER;
-    let is_open = if in_containers && project.port.is_some() {
-        by_containers.is_some()
-    } else {
-        ports.iter().any(|&port| is_for_visitors(port, project.port))
-            || (project.port.is_none() && is_settled)
-    };
+    let is_open = opens_own || by_containers.is_some() || (project.port.is_none() && is_settled);
     let state = match (unit.frozen, is_open) {
         (true, _) => ProjectState::Asleep,
         (false, true) => ProjectState::Awake,

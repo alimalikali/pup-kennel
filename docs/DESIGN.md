@@ -83,7 +83,7 @@ or ends, Kennel moves such programs into a unit of their own. Browsers for tests
 | --- | --- |
 | Off | no unit, and nothing runs in its folder |
 | Starting | the unit runs, but nothing listens yet |
-| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. The port of a debugger (9229 to 9240) does not count. For containers: its saved port is open, whoever holds it. A script can start containers without a word of it in the command, so Docker's hold on the saved port counts too, unless the project opens a port itself |
+| Awake | something in the unit listens, or it has no saved port and ran for 3 seconds. The port of a debugger (9229 to 9240) does not count. When its command starts containers, the saved port counts too, whoever holds it, or only when Docker holds it if the project opens a port itself. A script can start containers without a word of it in the command, so Docker's hold on the saved port counts too, unless the project opens a port itself |
 | Asleep | the unit's cgroup is frozen |
 | Elsewhere | no unit, but a dev server runs in its folder with its port or its command |
 | Failed | the last run ended with an error |
