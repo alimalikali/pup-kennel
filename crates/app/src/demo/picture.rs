@@ -81,10 +81,10 @@ pub fn take(wanted: &Wanted, file: &Path) -> Result<(), String> {
         screen.hear(Event::Looked(Box::new(overview(wanted.data, look))));
     }
     screen.draw();
-    settle();
+    settle(&screen)?;
     for thing in &wanted.show {
         show(&screen, thing)?;
-        settle();
+        settle(&screen)?;
     }
     let picture = screen.app.window().take_snapshot().map_err(|error| error.to_string())?;
     let file = File::create(file).map_err(|error| error.to_string())?;
@@ -96,13 +96,14 @@ pub fn take(wanted: &Wanted, file: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Let small movements end.
-fn settle() {
+/// Draw a frame, because lists fill only when they are drawn, and let small movements end.
+fn settle(screen: &Screen) -> Result<(), String> {
     for _ in 0..4 {
-        slint::platform::update_timers_and_animations();
+        screen.app.window().take_snapshot().map_err(|error| error.to_string())?;
         sleep(Duration::from_millis(60));
+        slint::platform::update_timers_and_animations();
     }
-    slint::platform::update_timers_and_animations();
+    Ok(())
 }
 
 fn show(screen: &Screen, thing: &str) -> Result<(), String> {

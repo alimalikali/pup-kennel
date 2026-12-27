@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use kennel_core::{Overview, ProcessKey, ProjectId, Stray, traits::Stop};
+use kennel_core::{Mood, Overview, ProcessKey, ProjectId, Stray, store::Settings, traits::Stop};
 
 use crate::{
     messages::{Event, Outcome, Request, Task},
@@ -12,7 +12,7 @@ use crate::{
         ports::ports,
         readings::{History, readings},
     },
-    ui::{Action, Entry, MemoryPart, PortItem, Reading},
+    ui::{self, Action, Entry, MemoryPart, PortItem, Reading},
 };
 
 /// What the window should do after something happened.
@@ -26,6 +26,7 @@ pub enum Effect {
 #[derive(Debug, Default, PartialEq)]
 pub struct View {
     pub headline: String,
+    pub mood: ui::Mood,
     pub readings: Vec<Reading>,
     pub projects: Vec<Entry>,
     pub left_running: Vec<Entry>,
@@ -33,6 +34,7 @@ pub struct View {
     pub others: Vec<Entry>,
     pub ports: Vec<PortItem>,
     pub memory: Vec<MemoryPart>,
+    pub panel_icon: bool,
 }
 
 /// What the window knows.
@@ -45,6 +47,7 @@ pub struct State {
     history: History,
     /// Tasks that were asked for and have not ended.
     running: Vec<Task>,
+    settings: Settings,
 }
 
 impl State {
@@ -70,6 +73,7 @@ impl State {
                 }
             }
             Event::Ended(task, outcome) => self.ended(&task, outcome),
+            Event::Settings(settings) => self.settings = settings,
             _ => {}
         }
         Vec::new()
@@ -119,6 +123,12 @@ impl State {
         if keys.is_empty() { Vec::new() } else { self.begin(Task::StopStrays(keys)) }
     }
 
+    /// Somebody moved the switch for the icon in the panel.
+    pub fn toggle_panel_icon(&mut self) -> Vec<Effect> {
+        self.settings.tray_icon = !self.settings.tray_icon;
+        vec![Effect::Ask(Request::SetSettings(self.settings.clone()))]
+    }
+
     /// Ask for a task. Its row is busy from now on, and pressing the button twice asks only once.
     fn begin(&mut self, task: Task) -> Vec<Effect> {
         if self.running.contains(&task) {
@@ -152,11 +162,20 @@ impl State {
     /// What to draw now.
     pub fn view(&self) -> View {
         let Some(overview) = &self.overview else {
-            return View { headline: "Looking at your laptop…".to_owned(), ..View::default() };
+            return View {
+                headline: "Looking at your laptop…".to_owned(),
+                panel_icon: self.settings.tray_icon,
+                ..View::default()
+            };
         };
         let left_running = entries::strays(self.strays(true), &self.running, overview.taken_at);
         View {
             headline: overview.headline.text.clone(),
+            mood: match overview.headline.mood {
+                Mood::Calm => ui::Mood::Calm,
+                Mood::Watch => ui::Mood::Watch,
+                Mood::Strained => ui::Mood::Strained,
+            },
             readings: readings(&overview.machine, &self.history),
             projects: entries::projects(overview, &self.running, &self.home),
             stop_all: match left_running.len() {
@@ -168,6 +187,7 @@ impl State {
             others: entries::strays(self.strays(false), &self.running, overview.taken_at),
             ports: ports(overview),
             memory: memory(&overview.groups, &overview.machine, self.width),
+            panel_icon: self.settings.tray_icon,
         }
     }
 }
@@ -230,6 +250,16 @@ mod tests {
             ask(Task::StopStrays(vec![keys[0]]))
         );
         assert_eq!(state.stop_all_left_running(), ask(Task::StopStrays(keys)));
+    }
+
+    #[test]
+    fn the_switch_moves_at_once_and_is_saved() {
+        let mut state = state();
+        let on = Settings { tray_icon: true };
+        assert_eq!(state.toggle_panel_icon(), [Effect::Ask(Request::SetSettings(on))]);
+        assert!(state.view().panel_icon);
+        state.hear(Event::Settings(Settings { tray_icon: false }));
+        assert!(!state.view().panel_icon);
     }
 
     #[test]

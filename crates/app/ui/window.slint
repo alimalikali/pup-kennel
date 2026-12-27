@@ -1,14 +1,15 @@
-import { Action, Entry, MemoryPart, Metal, PortItem, Reading, Share, Tone } from "data.slint";
-import { MemoryBar, Readings } from "page.slint";
-import { Heading, PushButton, Weight } from "parts.slint";
+import { Action, Entry, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone } from "data.slint";
+import { MemoryBar, Ports, Readings } from "page.slint";
+import { Heading, PushButton, Switch, Weight } from "parts.slint";
 import { EntryLine } from "rows.slint";
 import { ScrollBar } from "scroll.slint";
 import { Reveal, Theme } from "theme.slint";
 
-export { Action, Entry, MemoryPart, Metal, PortItem, Reading, Share, Tone }
+export { Action, Entry, MemoryPart, Metal, Mood, PortItem, Reading, Share, Tone }
 
 export component AppWindow inherits Window {
     in property <string> headline;
+    in property <Mood> mood;
     in property <[Reading]> readings;
     in property <[Entry]> projects;
     in property <bool> no-projects;
@@ -17,6 +18,7 @@ export component AppWindow inherits Window {
     in property <[Entry]> others;
     in property <[PortItem]> ports;
     in property <[MemoryPart]> memory;
+    in property <bool> panel-icon;
 
     // Room between the margins, which decides what fits into the memory bar.
     out property <length> page-width: root.width - 2 * Theme.margin;
@@ -31,6 +33,9 @@ export component AppWindow inherits Window {
     callback act-on-server(key: string, action: Action);
     callback stop-all-left-running;
     callback add-folder;
+    callback pick-port(port: string);
+    callback toggle-panel-icon;
+    callback show-about;
 
     title: "Pup Kennel";
     background: Theme.field;
@@ -54,7 +59,7 @@ export component AppWindow inherits Window {
             padding-bottom: 24px;
             alignment: start;
 
-            Text {
+            sentence := Text {
                 text: root.headline;
                 color: Theme.chalk;
                 font-size: 27px;
@@ -62,6 +67,16 @@ export component AppWindow inherits Window {
                 letter-spacing: -0.1px;
                 line-height-factor: 1.04;
                 wrap: word-wrap;
+
+                // Only a dot in the margin says that something needs a look.
+                if root.mood != Mood.calm: Rectangle {
+                    x: -16px;
+                    y: 14px;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: root.mood == Mood.watch ? Theme.brass : Theme.coral;
+                }
             }
 
             VerticalLayout {
@@ -80,6 +95,20 @@ export component AppWindow inherits Window {
                     entry: entry;
                     narrow: root.narrow;
                     act(action) => { root.act-on-project(entry.key, action); }
+                }
+                if root.no-projects: Rectangle {
+                    height: 57px;
+                    Rectangle { y: 0; height: 1px; background: Theme.line; }
+                    Text {
+                        x: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        text: "No projects yet. Add a folder, or start a dev server in a terminal and save it from here.";
+                        color: Theme.mist;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
                 }
             }
 
@@ -113,11 +142,47 @@ export component AppWindow inherits Window {
                 }
             }
 
+            if root.ports.length > 0: VerticalLayout {
+                padding-top: 27px;
+                spacing: 6px;
+                Heading { text: "Ports in use"; height: 21px; }
+                Ports {
+                    ports: root.ports;
+                    columns: root.narrow ? 2 : 3;
+                    pressed(port) => { root.pick-port(port); }
+                }
+            }
+
             if root.memory.length > 0: VerticalLayout {
                 padding-top: 27px;
                 spacing: 8px;
                 Heading { text: "Where your memory is"; height: 21px; }
                 MemoryBar { parts: root.memory; }
+            }
+
+            VerticalLayout {
+                padding-top: 24px;
+                Rectangle { height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    padding-top: 12px;
+                    Switch {
+                        text: "Keep an icon in the panel";
+                        on: root.panel-icon;
+                        toggled => { root.toggle-panel-icon(); }
+                    }
+                    Rectangle { }
+                    // Its text ends at the margin, and its background appears around that.
+                    Rectangle {
+                        width: about.width - about.side;
+                        height: about.height;
+                        about := PushButton {
+                            x: 0;
+                            text: "About";
+                            weight: Weight.quiet;
+                            clicked => { root.show-about(); }
+                        }
+                    }
+                }
             }
         }
     }

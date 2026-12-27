@@ -133,14 +133,16 @@ export component Tag inherits Rectangle {
         background: root.filled ? Theme.field : root.face;
     }
 
+    // Five digits need a little less size and a little more distance from the hole.
+    property <bool> is-long: port.character-count > 4;
     Text {
-        x: 15px;
-        width: 63px;
+        x: root.is-long ? 17px : 15px;
+        width: 78px - self.x;
         height: parent.height;
         text: root.port;
         color: root.ink;
         font-family: Theme.tag-font;
-        font-size: 20px;
+        font-size: root.is-long ? 18px : 20px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -174,4 +176,74 @@ export component Heading inherits HorizontalLayout {
     }
 
     @children
+}
+
+export component Switch inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> on;
+    callback toggled;
+
+    height: 34px;
+    spacing: 11px;
+
+    VerticalLayout {
+        alignment: center;
+        track := Rectangle {
+            width: 36px;
+            height: 20px;
+            border-radius: 10px;
+            background: root.on ? Theme.meadow : Theme.edge;
+            animate background { duration: Theme.quick; }
+
+            Rectangle {
+                x: root.on ? 19px : 3px;
+                y: 3px;
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                background: root.on ? Theme.meadow-ink : Theme.chalk;
+                animate x { duration: Theme.quick; }
+            }
+
+            scope := FocusScope {
+                focus-on-click: false;
+                accessible-role: switch;
+                accessible-label: root.text;
+                accessible-checkable: true;
+                accessible-checked: root.on;
+                accessible-action-default => { root.toggled(); }
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == " ") {
+                        root.toggled();
+                        return accept;
+                    }
+                    return reject;
+                }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        Reveal.show(track.absolute-position.y, track.height);
+                    }
+                }
+            }
+
+            if scope.has-focus: FocusRing { radius: 10px; }
+
+            TouchArea {
+                x: -4px;
+                y: -7px;
+                width: root.width + 8px;
+                height: 34px;
+                mouse-cursor: pointer;
+                clicked => { root.toggled(); }
+            }
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.mist;
+        font-size: 15px;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
 }

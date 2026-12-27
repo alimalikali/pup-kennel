@@ -70,12 +70,17 @@ impl Screen {
 
     /// Bring the window up to date.
     pub fn draw(&self) {
-        let View { headline, readings, projects, left_running, stop_all, others, ports, memory } = {
+        let view = {
             let mut state = self.state.borrow_mut();
             state.width = self.app.get_page_width();
             state.view()
         };
+        let View {
+            headline, mood, readings, projects, left_running, stop_all, others, ports, memory, ..
+        } = view;
         self.app.set_headline(headline.into());
+        self.app.set_mood(mood);
+        self.app.set_panel_icon(view.panel_icon);
         self.lists.readings.show(readings, |reading| reading.name.clone());
         self.app.set_no_projects(projects.is_empty() && self.has_looked());
         self.lists.projects.show(projects, |entry| entry.key.clone());
@@ -127,6 +132,10 @@ impl Screen {
             let with = with.clone();
             move |key, action| with(&|screen| screen.did(|state| state.act_on_server(&key, action)))
         });
-        app.on_stop_all_left_running(move || with(&|screen| screen.did(State::stop_all_left_running)));
+        app.on_stop_all_left_running({
+            let with = with.clone();
+            move || with(&|screen| screen.did(State::stop_all_left_running))
+        });
+        app.on_toggle_panel_icon(move || with(&|screen| screen.did(State::toggle_panel_icon)));
     }
 }

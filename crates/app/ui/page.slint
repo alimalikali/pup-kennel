@@ -1,6 +1,6 @@
 import { Entry, MemoryPart, PortItem, Reading, Share } from "data.slint";
-import { PushButton, Heading, Weight } from "parts.slint";
-import { Theme } from "theme.slint";
+import { FocusRing } from "parts.slint";
+import { Reveal, Theme } from "theme.slint";
 
 // The numbers about the laptop. They wrap when the window is narrow.
 export component Readings inherits FlexboxLayout {
@@ -91,5 +91,97 @@ export component MemoryBar inherits Rectangle {
             horizontal-alignment: left;
             overflow: elide;
         }
+    }
+}
+
+// A port and who holds it. Pressing it puts the port into the search box.
+component PortCell inherits Rectangle {
+    in property <PortItem> item;
+    callback pressed;
+
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.board : Theme.board.with-alpha(0);
+    animate background { duration: Theme.quick; }
+
+    accessible-role: button;
+    accessible-label: "Port " + root.item.port + ", " + root.item.holder;
+    accessible-description: root.item.note;
+    accessible-action-default => { root.pressed(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pressed(); }
+    }
+
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.pressed();
+                return accept;
+            }
+            return reject;
+        }
+        changed has-focus => {
+            if (self.has-focus) {
+                Reveal.show(root.absolute-position.y, root.height);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            width: 53px;
+            text: root.item.port;
+            color: Theme.chalk;
+            font-family: Theme.tag-font;
+            font-size: 17px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.item.holder;
+            color: Theme.mist;
+            font-size: 15px;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 0;
+        }
+        Rectangle { width: 10px; }
+        Text {
+            text: root.item.note;
+            color: #8299a9;
+            font-size: 13px;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            min-width: self.preferred-width;
+            horizontal-stretch: 1;
+        }
+    }
+
+    if scope.has-focus: FocusRing { radius: 4px; }
+}
+
+export component Ports inherits Rectangle {
+    in property <[PortItem]> ports;
+    in property <int> columns: 3;
+    callback pressed(port: string);
+
+    property <length> gap: 16px;
+    // The cells reach into the margin, so that the numbers line up with everything above them.
+    property <length> cell: (root.width + 20px - (columns - 1) * gap) / columns;
+
+    height: Math.ceil(root.ports.length / root.columns) * 32px;
+
+    for item[index] in root.ports: PortCell {
+        x: -10px + Math.mod(index, root.columns) * (root.cell + root.gap);
+        y: Math.floor(index / root.columns) * 32px;
+        width: root.cell;
+        height: 32px;
+        item: item;
+        pressed => { root.pressed(item.port); }
     }
 }
