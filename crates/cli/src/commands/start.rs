@@ -14,7 +14,10 @@ use kennel_core::{
 use super::{find, stop::not_closed};
 use crate::{
     exit::{Exit, Failure},
-    output::page::Page,
+    output::{
+        page::{Page, columns},
+        table::cut,
+    },
     wiring::Parts,
 };
 
@@ -130,7 +133,9 @@ impl Waiting {
                 Some(port) => format!("to listen on port {port}"),
                 None => "to start".to_owned(),
             };
-            let _ = write!(io::stderr(), "Waiting for {} {what}…", one_line(&project.name));
+            let line = format!("Waiting for {} {what}…", one_line(&project.name));
+            // In one row, because only one is erased.
+            let _ = write!(io::stderr(), "{}", cut(&line, columns(io::stderr()).saturating_sub(1)));
         }
         Self { is_shown }
     }

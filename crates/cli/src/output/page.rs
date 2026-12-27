@@ -3,6 +3,7 @@
 use std::{
     env,
     io::{self, ErrorKind, IsTerminal, Write},
+    os::fd::AsFd,
     time::Duration,
 };
 
@@ -48,8 +49,15 @@ impl Look {
         }
         let is_plain = env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
             || env::var_os("TERM").is_some_and(|name| name == "dumb");
-        let columns = tcgetwinsize(&stdout).map_or(0, |size| usize::from(size.ws_col));
-        Self { colours: !is_plain, width: Some(if columns == 0 { 80 } else { columns }) }
+        Self { colours: !is_plain, width: Some(columns(&stdout)) }
+    }
+}
+
+/// How many columns a terminal has.
+pub fn columns(terminal: impl AsFd) -> usize {
+    match tcgetwinsize(terminal).map_or(0, |size| size.ws_col) {
+        0 => 80,
+        columns => columns.into(),
     }
 }
 
