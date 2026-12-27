@@ -48,12 +48,13 @@ impl From<zbus::Error> for NoDialog {
 
 /// Let the person pick a folder. `None` when they close the dialog without one.
 ///
+/// The dialog stays in front of the `window` with this name, which may be empty when nobody knows it.
 /// Returns once they are done, and that may take minutes.
-pub fn pick() -> Result<Option<PathBuf>, NoDialog> {
-    block_on(ask())
+pub fn pick(window: &str) -> Result<Option<PathBuf>, NoDialog> {
+    block_on(ask(window))
 }
 
-async fn ask() -> Result<Option<PathBuf>, NoDialog> {
+async fn ask(window: &str) -> Result<Option<PathBuf>, NoDialog> {
     let bus = Builder::session().method_timeout(PATIENCE).build().await?;
     // The answer may overtake the reply that says where it will come from. So listen first, and to the
     // answers of all requests.
@@ -62,7 +63,7 @@ async fn ask() -> Result<Option<PathBuf>, NoDialog> {
         bus.call_method(Some(BUS), BUS_PATH, Some(BUS), "AddMatch", &rule).await?;
     }
     let options = HashMap::from([("directory", Variant::from(true))]);
-    let question = ("", "Choose a project folder", options);
+    let question = (window, "Choose a project folder", options);
     let asked = Instant::now();
     let reply = bus.call_method(Some(PORTAL), PORTAL_PATH, Some(CHOOSER), "OpenFile", &question).await?;
     let request: OwnedObjectPath = reply.body().deserialize()?;
@@ -213,6 +214,8 @@ mod tests {
 
     const REQUEST: &str = "/org/freedesktop/portal/desktop/request/1_7/any";
 
+    const WINDOW: &str = "x11:2800003";
+
     async fn reply(bus: &Connection, call: &Message) {
         let request = OwnedObjectPath::try_from(REQUEST).unwrap();
         bus.reply(&call.header(), &request).await.unwrap();
@@ -231,10 +234,11 @@ mod tests {
         on_a_private_bus("a_picked_folder_comes_back", || {
             portal(async |bus, call| {
                 let body = call.body();
-                let (_, title, options): (&str, &str, HashMap<&str, Variant<'_>>) =
+                let (window, title, options): (&str, &str, HashMap<&str, Variant<'_>>) =
                     body.deserialize().unwrap();
                 assert_eq!(call.header().interface().unwrap(), CHOOSER);
                 assert_eq!(call.header().member().unwrap(), "OpenFile");
+                assert_eq!(window, WINDOW);
                 assert_eq!(title, "Choose a project folder");
                 assert_eq!(options["directory"], Variant::from(true));
                 reply(&bus, &call).await;
@@ -242,7 +246,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(300));
                 respond(&bus, REQUEST, 0, &["file:///home/ali/My%20app"]).await;
             });
-            assert_eq!(pick(), Ok(Some(PathBuf::from("/home/ali/My app"))));
+            assert_eq!(pick(WINDOW), Ok(Some(PathBuf::from("/home/ali/My app"))));
         });
     }
 
@@ -253,7 +257,7 @@ mod tests {
                 respond(&bus, REQUEST, 0, &["file:///quick"]).await;
                 reply(&bus, &call).await;
             });
-            assert_eq!(pick(), Ok(Some(PathBuf::from("/quick"))));
+            assert_eq!(pick(WINDOW), Ok(Some(PathBuf::from("/quick"))));
         });
     }
 
@@ -265,7 +269,7 @@ mod tests {
                 respond(&bus, "/org/freedesktop/portal/desktop/request/1_8/x", 0, &["file:///other"]).await;
                 respond(&bus, REQUEST, 0, &["file:///mine"]).await;
             });
-            assert_eq!(pick(), Ok(Some(PathBuf::from("/mine"))));
+            assert_eq!(pick(WINDOW), Ok(Some(PathBuf::from("/mine"))));
         });
     }
 
@@ -276,7 +280,7 @@ mod tests {
                 reply(&bus, &call).await;
                 respond(&bus, REQUEST, 1, &[]).await;
             });
-            assert_eq!(pick(), Ok(None));
+            assert_eq!(pick(WINDOW), Ok(None));
         });
     }
 
@@ -288,7 +292,7 @@ mod tests {
                 thread::sleep(AT_ONCE);
                 respond(&bus, REQUEST, 2, &[]).await;
             });
-            assert_eq!(pick(), Ok(None));
+            assert_eq!(pick(WINDOW), Ok(None));
         });
     }
 
@@ -299,14 +303,14 @@ mod tests {
                 reply(&bus, &call).await;
                 respond(&bus, REQUEST, 2, &[]).await;
             });
-            assert_eq!(pick(), Err(NoDialog));
+            assert_eq!(pick(WINDOW), Err(NoDialog));
         });
     }
 
     #[test]
     fn a_desktop_without_a_portal_has_no_dialog() {
         on_a_private_bus("a_desktop_without_a_portal_has_no_dialog", || {
-            assert_eq!(pick(), Err(NoDialog));
+            assert_eq!(pick(WINDOW), Err(NoDialog));
         });
     }
 
@@ -318,7 +322,7 @@ mod tests {
                 bus.reply_error(&call.header(), error, &"No such interface").await.unwrap();
                 thread::sleep(Duration::from_secs(5));
             });
-            assert_eq!(pick(), Err(NoDialog));
+            assert_eq!(pick(WINDOW), Err(NoDialog));
         });
     }
 
@@ -326,7 +330,7 @@ mod tests {
     fn a_portal_that_crashes_does_not_leave_the_window_waiting() {
         on_a_private_bus("a_portal_that_crashes_does_not_leave_the_window_waiting", || {
             portal(async |bus, call| reply(&bus, &call).await);
-            assert_eq!(pick(), Err(NoDialog));
+            assert_eq!(pick(WINDOW), Err(NoDialog));
         });
     }
 
@@ -334,7 +338,7 @@ mod tests {
     fn a_session_without_a_bus_has_no_dialog() {
         let nowhere = Path::new("/nowhere");
         if env::var_os(MARK).is_some() {
-            assert_eq!(pick(), Err(NoDialog));
+            assert_eq!(pick(WINDOW), Err(NoDialog));
             return;
         }
         let status = Command::new(env::current_exe().unwrap())

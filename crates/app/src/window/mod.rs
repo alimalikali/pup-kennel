@@ -87,7 +87,7 @@ pub fn run(start: impl FnOnce(Emit) -> Sender<Request>, options: Options) -> Res
     }
     screen.draw();
     desktop::connect(&screen);
-    screen.app.show()?;
+    desktop::open(&screen.app)?;
     slint::spawn_local(listen(Rc::clone(&screen), inbox, waker)).map_err(|error| error.to_string())?;
     let result = slint::run_event_loop_until_quit();
     // Slint keeps the window alive, so its end has to be told.

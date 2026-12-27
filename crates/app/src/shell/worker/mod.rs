@@ -122,7 +122,7 @@ impl Worker {
                     let suggestion = detect::suggest(&dir);
                     (worker.emit)(Event::Suggested(dir, suggestion));
                 }),
-                Request::PickFolder => self.aside(Self::pick_folder),
+                Request::PickFolder(window) => self.aside(move |worker| worker.pick_folder(&window)),
                 Request::OpenPage(port) => {
                     self.aside(move |worker| worker.opened(&worker.desktop.open_page(port)));
                 }
@@ -150,12 +150,12 @@ impl Worker {
         let _ = self.news.send(news);
     }
 
-    fn pick_folder(&self) {
+    fn pick_folder(&self, window: &str) {
         // A second click does not open a second dialog.
         if self.is_picking.swap(true, Ordering::Relaxed) {
             return;
         }
-        let event = self.desktop.pick_folder().map_or(Event::NoFolderDialog, Event::Picked);
+        let event = self.desktop.pick_folder(window).map_or(Event::NoFolderDialog, Event::Picked);
         self.is_picking.store(false, Ordering::Relaxed);
         (self.emit)(event);
     }

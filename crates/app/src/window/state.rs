@@ -29,6 +29,8 @@ pub enum Effect {
     ComeForward,
     /// Find out whether the desktop has a place for the icon in its panel.
     LookForPanel,
+    /// Open the desktop's folder dialog in front of the window.
+    PickFolder,
 }
 
 /// Everything the window shows, ready to be drawn.

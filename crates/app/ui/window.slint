@@ -91,10 +91,14 @@ export component AppWindow inherits Window {
     icon: @image-url("../../../assets/icons/48.png");
     background: Theme.field;
     default-font-family: Theme.font;
-    preferred-width: 1000px;
-    preferred-height: 780px;
-    min-width: 720px;
-    min-height: 480px;
+    // How large the window opens where there is room for it.
+    out property <length> own-width: 1000px;
+    out property <length> own-height: 780px;
+    preferred-width: root.own-width;
+    preferred-height: root.own-height;
+    // Fits into half of a screen of 1366 pixels, and above the panel on full HD at twice the size.
+    min-width: 680px;
+    min-height: 450px;
 
     changed page-width => { root.resized(); }
 

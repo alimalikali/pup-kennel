@@ -73,6 +73,13 @@ jobs:
           packaging/build-deb.sh
           packaging/check-deb.sh dist/*.deb
 
+      # The package brings the libraries that the window needs. GitHub's machines are slower than a laptop and
+      # shared with others, so whatever depends on the processor may take twice as much here.
+      - name: Speed and size
+        run: |
+          sudo apt-get install --yes --quiet --no-install-recommends xvfb ./dist/*.deb
+          xvfb-run tests/speed/run.sh /usr/bin drawn=200 processor=2 look=6 rules=1.4
+
       - name: Tests with the real programs
         if: hashFiles('tests/e2e/run.sh') != ''
         run: tests/e2e/run.sh target/x86_64-unknown-linux-gnu/release

@@ -1,7 +1,7 @@
 //! Connects the Slint window with what the window knows.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::PathBuf,
     rc::{Rc, Weak},
     sync::mpsc::Sender,
@@ -41,6 +41,8 @@ pub struct Screen {
     lists: Lists,
     requests: RefCell<Option<Sender<Request>>>,
     panel: Panel,
+    /// The desktop's folder dialog is open, and the keyboard goes there.
+    has_dialog: Cell<bool>,
     /// The way to itself, for what goes on after a call has returned.
     this: Weak<Self>,
 }
@@ -88,6 +90,7 @@ impl Screen {
             lists,
             requests: RefCell::new(None),
             panel: Panel::default(),
+            has_dialog: Cell::new(false),
             this: this.clone(),
         });
         screen.connect();
@@ -106,6 +109,9 @@ impl Screen {
 
     /// Take in what the worker says, without drawing it yet.
     pub fn hear(&self, event: Event) {
+        if matches!(event, Event::Picked(_) | Event::NoFolderDialog) {
+            self.has_dialog.set(false);
+        }
         self.change(|state| state.hear(event));
     }
 
@@ -120,7 +126,7 @@ impl Screen {
     /// Put the window in front of the others, wherever it was.
     pub fn come_forward(&self) {
         // It fails only when the connection to the screen is lost, and then the app ends anyway.
-        let _ = desktop::raise(&self.app);
+        let _ = desktop::raise(&self.app, self.has_dialog.get());
         self.look_around();
     }
 
@@ -262,12 +268,7 @@ impl Screen {
         let effects = change(&mut self.state.borrow_mut());
         for effect in effects {
             match effect {
-                Effect::Ask(request) => {
-                    if let Some(requests) = &*self.requests.borrow() {
-                        // The worker is gone only when the app is about to end.
-                        let _ = requests.send(request);
-                    }
-                }
+                Effect::Ask(request) => self.ask(request),
                 Effect::Copy(text) => self.app.invoke_copy(text.into()),
                 Effect::ComeForward => self.come_forward(),
                 Effect::LookForPanel => self.later(|screen| async move {
@@ -275,7 +276,18 @@ impl Screen {
                         screen.did(State::has_no_panel);
                     }
                 }),
+                Effect::PickFolder => {
+                    self.has_dialog.set(true);
+                    self.ask(Request::PickFolder(desktop::name(&self.app)));
+                }
             }
+        }
+    }
+
+    fn ask(&self, request: Request) {
+        if let Some(requests) = &*self.requests.borrow() {
+            // The worker is gone only when the app is about to end.
+            let _ = requests.send(request);
         }
     }
 
@@ -315,7 +327,7 @@ impl Screen {
         app.on_add_folder(on!(self, || State::add_folder));
         app.on_type_in_form(on!(self, |line, text| |state| state.with_form(|form| form.type_in(line, &text))));
         app.on_look_into_folder(on!(self, || |state| state.with_form(Form::look_into_folder)));
-        app.on_choose_folder(on!(self, || |_| vec![Effect::Ask(Request::PickFolder)]));
+        app.on_choose_folder(on!(self, || |_| vec![Effect::PickFolder]));
         app.on_choose_sleep(
             on!(self, |index| |state| state.with_form(|form| form.choose_sleep(place(index))))
         );

@@ -18,6 +18,8 @@ file disagree, one of them has a bug.
 | No network calls, no telemetry | nothing leaves the laptop |
 | Closing the app stops nothing | systemd runs the projects, not the window |
 
+`tests/speed/run.sh` measures the first four with the finished window, also in CI.
+
 ## Parts
 
 ```text
@@ -211,6 +213,25 @@ tray_icon = false
 
 Changes take a lock, read the file again, and replace it in one step. A file with a mistake is reported with its
 line and never overwritten. `kennel import` reads the names saved by pup-portman into `port_names`.
+
+## The window
+
+It opens 1000x780, or smaller when the screen has less room: 88 units are left for a panel and the title bar, and 32
+beside it. It is never smaller than 680x450. So it fits into half of a screen of 1366 pixels, and above the panel on
+full HD at twice the size. On Wayland the compositor says how much room there is.
+
+With an icon in the panel, closing the window only hides it. Without one, or where the desktop has no place for it,
+closing ends the app. The projects run on in both cases.
+
+Opening it again, by the icon or from the menu, brings it to the workspace in view. Cinnamon leaves a window on its own
+workspace and only marks it, so a window that is not in front after 250 ms closes and opens again, unless its folder
+dialog is open. On Wayland no app can raise itself, so there it asks for attention.
+
+The folder dialog is the desktop's own, through its portal. It hears which window it belongs to, so that it stays in
+front of it. On Wayland a window would have to ask for its name first, and Slint can't do that.
+
+Slint holds back the first window until the desktop's settings portal has answered, for half a second at most. A portal
+that runs answers within a few milliseconds. The first opening after a login has to wait until it has started.
 
 ## Words
 

@@ -8,7 +8,7 @@ use std::{
 };
 
 use kennel_core::{
-    Draft, Overview, ProjectId, ProjectState,
+    Draft, Overview, ProjectId, ProjectState, Reach,
     detect::Suggestion,
     testing::{HOME, demo_overview, port},
     traits::Stop,
@@ -144,6 +144,26 @@ fn a_click_on_a_port_puts_it_into_the_search_box() {
     person.clicks(300.0, 105.0);
     assert_eq!(person.screen.app.get_typed(), "");
     assert_eq!(person.asked_for(), []);
+}
+
+#[test]
+fn the_holder_of_a_port_is_not_cut_when_the_port_is_open_to_the_network() {
+    let mut overview = demo_overview();
+    overview.ports[0].holder.name = "A system program".into();
+    let person = Person::at(overview.clone());
+    let ports = || {
+        let picture = person.screen.app.window().take_snapshot().unwrap();
+        let line = picture.width() as usize * 4;
+        (picture.as_bytes()[640 * line..].to_vec(), line)
+    };
+    let (before, line) = ports();
+    overview.ports[0].reach = Reach::Network;
+    person.hears(Event::Looked(Box::new(overview)));
+    let (after, _) = ports();
+    let changed = before.iter().zip(&after).enumerate().filter(|(_, (before, after))| before != after);
+    let begin = changed.map(|(at, _)| at % line / 4).min().unwrap();
+    // The margin, the port, and the name, which is 116 pixels wide.
+    assert!(begin >= 26 + 53 + 116, "the text changes from {begin} on");
 }
 
 #[test]
