@@ -6,6 +6,7 @@ mod bus;
 mod cgroup;
 mod checks;
 mod environment;
+mod follow;
 mod kept;
 mod log;
 mod login;
@@ -20,5 +21,6 @@ mod unit;
 
 pub use attendance::WatcherLock;
 pub use checks::checks;
+pub use follow::LogFollower;
 pub use supervisor::SystemdSupervisor;
 pub use terminator::PidfdTerminator;
