@@ -205,9 +205,22 @@ impl Bus {
     where
         T: TryFrom<OwnedVariant, Error = zbus::Error>,
     {
+        self.fact(unit, "org.freedesktop.systemd1.Service", property)
+    }
+
+    /// Whether systemd knows that a unit has ended, however it ended.
+    pub fn has_ended(&self, unit: &str) -> Result<bool, Refusal> {
+        let state: String = self.fact(unit, "org.freedesktop.systemd1.Unit", "ActiveState")?;
+        Ok(matches!(state.as_str(), "inactive" | "failed"))
+    }
+
+    fn fact<T>(&self, unit: &str, interface: &str, property: &str) -> Result<T, Refusal>
+    where
+        T: TryFrom<OwnedVariant, Error = zbus::Error>,
+    {
         let answer = self.manager("LoadUnit", &unit)?;
         let path: OwnedObjectPath = answer.body().deserialize()?;
-        self.property(path.as_str(), "org.freedesktop.systemd1.Service", property)
+        self.property(path.as_str(), interface, property)
     }
 
     /// systemd's version, such as `255.4-1ubuntu8`.

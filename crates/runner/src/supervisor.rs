@@ -85,10 +85,11 @@ impl SystemdSupervisor {
         pids.map(|pids| !pids.is_empty()).map_err(|error| self.unreadable(error))
     }
 
-    /// Whether systemd still looks after a unit. It removes the folder when it knows that the last
-    /// process has ended.
-    fn is_there(&self, unit: &str) -> bool {
-        !matches!(self.cgroups.folder(unit), Ok(None))
+    /// Whether nothing is left of a project that was stopped. The kernel says that it has no processes,
+    /// and systemd must have seen the end too: only then does it take note of a failure.
+    fn has_ended(&self, bus: &Bus, project: &ProjectId) -> Result<bool, SupervisorError> {
+        let seen = bus.has_ended(&names::unit_of(project));
+        Ok(seen.map_err(|refusal| explain(refusal, "stop", project))? && !self.runs(project)?)
     }
 
     fn unreadable(&self, source: io::Error) -> SupervisorError {
@@ -127,7 +128,7 @@ impl SystemdSupervisor {
     /// Freeze a project and make sure that it worked.
     fn freeze(&self, bus: &Bus, project: &ProjectId) -> Result<(), SupervisorError> {
         let unit = names::unit_of(project);
-        let asked = patiently(|| bus.freeze(&unit, || self.is_there(&unit)));
+        let asked = patiently(|| bus.freeze(&unit, || self.runs(project).unwrap_or(true)));
         asked.map_err(|refusal| explain(refusal, "freeze", project))?;
         self.wait_for(project, Rest::Asleep, "fall asleep")
     }
@@ -230,7 +231,7 @@ impl Supervisor for SystemdSupervisor {
             Ok(()) | Err(Refusal::NoUnit) => {}
             Err(refusal) => return Err(explain(refusal, "stop", project)),
         }
-        while self.is_there(&unit) {
+        while !self.has_ended(&bus, project)? {
             if start.elapsed() >= limit {
                 return Err(SupervisorError::TimedOut {
                     action: "stop",
@@ -271,7 +272,7 @@ impl Supervisor for SystemdSupervisor {
         }
         let bus = self.bus()?;
         let unit = names::unit_of(project);
-        let asked = patiently(|| bus.thaw(&unit, || self.is_there(&unit)));
+        let asked = patiently(|| bus.thaw(&unit, || self.runs(project).unwrap_or(true)));
         asked.map_err(|refusal| explain(refusal, "wake", project))?;
         self.wait_for(project, Rest::Awake, "wake up")
     }
