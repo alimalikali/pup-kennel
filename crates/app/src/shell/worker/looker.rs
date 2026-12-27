@@ -18,7 +18,7 @@ use kennel_core::{
 
 use super::lock;
 use crate::{
-    messages::{Event, Pace},
+    messages::{Event, Outcome, Pace},
     window::Emit,
 };
 
@@ -124,6 +124,9 @@ impl Looker {
                 (self.emit)(Event::Settings(self.settings.clone()));
             }
             News::Ended(event) => {
+                if matches!(*event, Event::Ended(_, Outcome::Failed { .. })) {
+                    self.monitor.expect_failure();
+                }
                 self.look();
                 (self.emit)(*event);
             }

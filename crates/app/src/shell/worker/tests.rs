@@ -282,14 +282,24 @@ fn a_project_that_ends_at_once_brings_its_last_lines() {
         state.failures.push(Exit { project: id, reason: ExitReason::Code(1) });
     });
     let window = laptop.window_with(PretendDesktop::default(), Box::new(clock));
-    assert_eq!(
-        window.does(&start_of(&shop)),
-        Outcome::Failed {
-            message: "\"Shop\" stopped right after the start (exit code 1)".into(),
-            last_lines: vec!["Missing script: dev".into()],
-            offer: None,
+    // The second look asks for earlier failures in any case.
+    window.ask(Request::Pace(Pace::Background)).ask(Request::Pace(Pace::Watching)).next();
+    window.ask(Request::Do(start_of(&shop)));
+    let mut last_look = None;
+    let outcome = loop {
+        match window.next() {
+            Event::Looked(overview) => last_look = Some(overview),
+            Event::Ended(_, outcome) => break outcome,
+            _ => {}
         }
+    };
+    let message = "\"Shop\" stopped right after the start (exit code 1)".into();
+    assert_eq!(
+        outcome,
+        Outcome::Failed { message, last_lines: vec!["Missing script: dev".into()], offer: None }
     );
+    let failed = ProjectState::Failed(ExitReason::Code(1));
+    assert_eq!(last_look.unwrap().projects[0].state, failed, "no look saw it running");
 }
 
 #[test]
