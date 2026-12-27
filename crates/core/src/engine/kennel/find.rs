@@ -3,7 +3,7 @@ use crate::{Project, words};
 
 /// Find the one project that somebody means: by its id, its name in any case, or the beginning of
 /// either.
-pub fn find(projects: Vec<Project>, typed: &str) -> Result<Project, FindError> {
+pub fn find(projects: &[Project], typed: &str) -> Result<Project, FindError> {
     let typed = words::one_line(typed);
     let wanted = typed.to_lowercase();
     let is_id = |project: &Project| project.id.as_str() == wanted;
@@ -23,7 +23,7 @@ pub fn find(projects: Vec<Project>, typed: &str) -> Result<Project, FindError> {
             }
         }
     }
-    let suggestion = closest(&projects, &wanted);
+    let suggestion = closest(projects, &wanted);
     Err(FindError::Unknown { typed, suggestion })
 }
 

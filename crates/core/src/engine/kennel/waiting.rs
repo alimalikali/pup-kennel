@@ -13,6 +13,8 @@ use crate::{
 const OTHER_PORT_AFTER: Duration = Duration::from_millis(1500);
 /// A project without a saved port that ran for this time does not need one.
 const WITHOUT_PORT_AFTER: Duration = Duration::from_secs(3);
+/// Longest time between two looks at the whole laptop.
+const LOOK_AFTER: Duration = Duration::from_millis(250);
 /// systemd hears a moment after the kernel that a project ended, and only it knows how.
 const NEWS_AFTER: Duration = Duration::from_millis(300);
 /// How many lines of its output explain why a project ended.
@@ -24,7 +26,7 @@ impl Kennel {
     pub fn wait_until_ready(&self, id: &ProjectId, at_most: Duration) -> Result<Ready, StartError> {
         let project = self.project(id)?;
         let start = self.clock.now();
-        let mut worked = None;
+        let mut seen: Option<(u64, Duration)> = None;
         let mut ports: Vec<Port> = Vec::new();
         let mut came_at = start;
         loop {
@@ -33,8 +35,9 @@ impl Kennel {
             let Some(unit) = self.unit(id)? else { return Err(self.why_it_ended(project)) };
             // Nobody opens a port without using the processor, so most looks at the whole laptop can be
             // left out while a project waits for something. Containers do their work elsewhere.
-            if worked != Some(unit.cpu_usec) || project.uses_containers() {
-                worked = Some(unit.cpu_usec);
+            let is_same = |(cpu_usec, at)| cpu_usec == unit.cpu_usec && now.saturating_sub(at) < LOOK_AFTER;
+            if !seen.is_some_and(is_same) {
+                seen = Some((unit.cpu_usec, now));
                 let open = self.look(|_, overview| {
                     let view = overview.projects.into_iter().find(|view| view.project.id == *id);
                     view.map(|view| view.ports).unwrap_or_default()

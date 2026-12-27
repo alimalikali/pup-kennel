@@ -69,7 +69,7 @@ impl Kennel {
     /// Find a saved project by what somebody typed: its id, its name in any case, or the beginning of
     /// either when only one project fits.
     pub fn find(&self, typed: &str) -> Result<Project, FindError> {
-        find::find(self.store.load()?.projects, typed)
+        find::find(&self.store.load()?.projects, typed)
     }
 
     /// Start a project. Returns once its command runs. Use [`Self::wait_until_ready`] to wait for its port.

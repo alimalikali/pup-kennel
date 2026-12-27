@@ -183,7 +183,10 @@ mod waiting {
     }
 
     fn listen(linux: &FakeLinux, port: u16) {
-        let pid = unit(linux, "ledgerly", |unit| unit.pids[0]);
+        let pid = unit(linux, "ledgerly", |unit| {
+            unit.cpu_usec += 1000;
+            unit.pids[0]
+        });
         linux.listen(pid, port);
     }
 
@@ -201,7 +204,7 @@ mod waiting {
         laptop.at(1_010, |linux| listen(linux, 3000));
         assert_eq!(wait(&kennel).unwrap(), Ready::On(port(3000)));
         assert_eq!(laptop.clock.now(), Duration::from_millis(1_025));
-        assert!(laptop.linux.state().asked["refresh"] <= 4, "it reads the laptop only after some work");
+        assert_eq!(laptop.linux.state().asked["refresh"], 7, "mostly when the project did some work");
     }
 
     #[test]

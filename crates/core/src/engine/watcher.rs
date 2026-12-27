@@ -168,7 +168,7 @@ impl Watcher {
         self.naps.retain_mut(|nap| {
             nap.is_visited |= visited.contains(&nap.project);
             // The sensor tells some visits only once, so one that could not be answered is kept here.
-            let sleeps_on = !nap.is_visited || !is_awake(self.supervisor.wake(&nap.project));
+            let sleeps_on = !nap.is_visited || !is_awake(&self.supervisor.wake(&nap.project));
             if !sleeps_on {
                 self.sensor.release(&nap.project);
             }
@@ -300,7 +300,7 @@ impl Watcher {
             let mut problem = Ok(());
             asleep.retain(|project| {
                 let woken = self.supervisor.wake(project);
-                let sleeps_on = !matches!(woken, Ok(()) | Err(SupervisorError::NotRunning(_)));
+                let sleeps_on = !is_awake(&woken);
                 if sleeps_on {
                     problem = woken;
                 }
@@ -324,7 +324,7 @@ fn automatic_sleep(project: &Project) -> Option<Duration> {
 }
 
 /// Whether a project is awake after somebody tried to wake it. One that is gone needs no waking.
-fn is_awake(woken: Result<(), SupervisorError>) -> bool {
+fn is_awake(woken: &Result<(), SupervisorError>) -> bool {
     matches!(woken, Ok(()) | Err(SupervisorError::NotRunning(_)))
 }
 
