@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    fmt,
     net::{IpAddr, Ipv4Addr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -83,7 +84,60 @@ pub struct State {
     pub immortal: Vec<u32>,
     /// Whether the watcher can start.
     pub watcher_works: bool,
+    /// How many times each of these fails from now on: `units`, `visited`, `attend`, `visitors`,
+    /// `refresh`, `failures`, or a change as in [`State::calls`], such as `wake ledgerly`.
+    pub failing: HashMap<String, u32>,
+    /// How often each question was asked, by the same names as in [`State::failing`].
+    pub asked: HashMap<String, u32>,
     next: u32,
+}
+
+impl State {
+    /// Count a question or a change, and say whether it fails this time.
+    fn fails(&mut self, what: &str) -> bool {
+        *self.asked.entry(what.to_owned()).or_default() += 1;
+        match self.failing.get_mut(what) {
+            Some(times) if *times > 0 => {
+                *times -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Answer a question for the kernel.
+    fn ask_kernel(&mut self, what: &'static str) -> Result<(), ProbeError> {
+        if self.fails(what) {
+            return Err(ProbeError { what, source: std::io::ErrorKind::Interrupted.into() });
+        }
+        Ok(())
+    }
+
+    /// The answer of a systemd that does not answer.
+    fn silence() -> SupervisorError {
+        SupervisorError::Unavailable("the test said so".into())
+    }
+
+    /// Take note of a change that systemd is asked for.
+    fn ask_systemd(&mut self, action: &'static str, project: &ProjectId) -> Result<(), SupervisorError> {
+        self.ask_systemd_to(action, project, "")
+    }
+
+    /// The same, with something more to say about how.
+    fn ask_systemd_to(
+        &mut self,
+        action: &'static str,
+        project: &ProjectId,
+        how: &str,
+    ) -> Result<(), SupervisorError> {
+        let call = format!("{action} {project}{how}");
+        self.calls.push(call.clone());
+        if self.fails(&call) {
+            let message = "the test said so".to_owned();
+            return Err(SupervisorError::Refused { action, project: project.clone(), message });
+        }
+        Ok(())
+    }
 }
 
 impl Default for FakeLinux {
@@ -108,6 +162,8 @@ impl Default for FakeLinux {
             silent: false,
             immortal: Vec::new(),
             watcher_works: true,
+            failing: HashMap::new(),
+            asked: HashMap::new(),
             next: 5000,
         };
         let linux = Self { state: Arc::new(Mutex::new(state)) };
@@ -307,7 +363,9 @@ pub struct FakeProbe {
 
 impl Probe for FakeProbe {
     fn refresh(&mut self) -> Result<(), ProbeError> {
-        self.snapshot = self.linux.state().snapshot.clone();
+        let mut state = self.linux.state();
+        state.ask_kernel("refresh")?;
+        self.snapshot = state.snapshot.clone();
         Ok(())
     }
 
@@ -320,7 +378,8 @@ impl Probe for FakeProbe {
     }
 
     fn visitors(&self, ports: &[Port]) -> Result<BTreeMap<Port, u32>, ProbeError> {
-        let state = self.linux.state();
+        let mut state = self.linux.state();
+        state.ask_kernel("visitors")?;
         Ok(ports.iter().map(|&port| (port, state.visitors.get(&port).copied().unwrap_or(0))).collect())
     }
 }
@@ -334,6 +393,7 @@ pub struct FakeSensor {
 
 impl VisitSensor for FakeSensor {
     fn attend(&mut self, project: &ProjectId, _cgroup_id: u64) -> Result<(), ProbeError> {
+        self.linux.state().ask_kernel("attend")?;
         self.release(project);
         self.attended.push(project.clone());
         Ok(())
@@ -344,7 +404,8 @@ impl VisitSensor for FakeSensor {
     }
 
     fn visited(&mut self) -> Result<Vec<ProjectId>, ProbeError> {
-        let state = self.linux.state();
+        let mut state = self.linux.state();
+        state.ask_kernel("visited")?;
         Ok(self.attended.iter().filter(|project| state.knocking.contains(project)).cloned().collect())
     }
 }
@@ -352,7 +413,7 @@ impl VisitSensor for FakeSensor {
 impl Supervisor for FakeLinux {
     fn start(&self, project: &Project) -> Result<(), SupervisorError> {
         let mut state = self.state();
-        state.calls.push(format!("start {}", project.id));
+        state.ask_systemd("start", &project.id)?;
         if state.units.iter().any(|unit| unit.project == project.id) {
             return Err(SupervisorError::AlreadyRunning(project.id.clone()));
         }
@@ -379,7 +440,7 @@ impl Supervisor for FakeLinux {
 
     fn stop(&self, project: &ProjectId, how: Stop) -> Result<(), SupervisorError> {
         let mut state = self.state();
-        state.calls.push(format!("stop {project}{}", if how == Stop::Now { " now" } else { "" }));
+        state.ask_systemd_to("stop", project, if how == Stop::Now { " now" } else { "" })?;
         let pids = Self::running(&mut state, project)?.pids.clone();
         state.units.retain(|unit| unit.project != *project);
         Self::end(&mut state, &pids);
@@ -388,7 +449,7 @@ impl Supervisor for FakeLinux {
 
     fn sleep(&self, project: &ProjectId) -> Result<(), SupervisorError> {
         let mut state = self.state();
-        state.calls.push(format!("sleep {project}"));
+        state.ask_systemd("sleep", project)?;
         let watcher_works = state.watcher_works;
         let unit = Self::running(&mut state, project)?;
         if !watcher_works {
@@ -400,7 +461,7 @@ impl Supervisor for FakeLinux {
 
     fn wake(&self, project: &ProjectId) -> Result<(), SupervisorError> {
         let mut state = self.state();
-        state.calls.push(format!("wake {project}"));
+        state.ask_systemd("wake", project)?;
         Self::running(&mut state, project)?.frozen = false;
         Ok(())
     }
@@ -413,7 +474,7 @@ impl Supervisor for FakeLinux {
 
     fn reclaim(&self, project: &ProjectId) -> Result<(), SupervisorError> {
         let mut state = self.state();
-        state.calls.push(format!("reclaim {project}"));
+        state.ask_systemd("reclaim", project)?;
         let unit = Self::running(&mut state, project)?;
         unit.swapped += unit.memory;
         unit.memory = 0;
@@ -421,12 +482,19 @@ impl Supervisor for FakeLinux {
     }
 
     fn units(&self) -> Result<Vec<Unit>, SupervisorError> {
-        Ok(self.state().units.clone())
+        let mut state = self.state();
+        if state.fails("units") {
+            return Err(State::silence());
+        }
+        Ok(state.units.clone())
     }
 
     fn failures(&self) -> Result<Vec<Exit>, SupervisorError> {
         let mut state = self.state();
         state.calls.push("failures".to_owned());
+        if state.fails("failures") {
+            return Err(State::silence());
+        }
         Ok(state.failures.clone())
     }
 
@@ -440,9 +508,13 @@ impl Supervisor for FakeLinux {
         PathBuf::from(HOME).join(".local/state/pup-kennel/logs").join(format!("{project}.log"))
     }
 
+    fn trim_log(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        self.state().ask_systemd("trim", project)
+    }
+
     fn forget(&self, project: &ProjectId) -> Result<(), SupervisorError> {
         let mut state = self.state();
-        state.calls.push(format!("forget {project}"));
+        state.ask_systemd("forget", project)?;
         state.logs.remove(project);
         Ok(())
     }
@@ -494,10 +566,44 @@ impl Folders for FakeFolders {
     }
 }
 
-/// A clock that moves only when somebody waits, so tests with long waits end at once.
-#[derive(Clone, Debug, Default)]
+/// A clock that moves only when somebody waits, so tests with long waits end at once. Clones show the
+/// same time.
+#[derive(Clone, Default)]
 pub struct FakeClock {
     time: Arc<Mutex<Duration>>,
+    events: Arc<Mutex<Vec<(Duration, Event)>>>,
+}
+
+/// Something that happens while somebody waits.
+type Event = Box<dyn FnOnce() + Send>;
+
+impl FakeClock {
+    /// Let something happen at this moment, for example a visitor who comes while others wait.
+    pub fn at(&self, moment: Duration, event: impl FnOnce() + Send + 'static) -> &Self {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        let place = events.partition_point(|(other, _)| *other <= moment);
+        events.insert(place, (moment, Box::new(event)));
+        drop(events);
+        self
+    }
+
+    /// Take the first event that is due at this moment.
+    fn due(&self, now: Duration) -> Option<(Duration, Event)> {
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.first().is_some_and(|(moment, _)| *moment <= now).then(|| events.remove(0))
+    }
+
+    /// Time never runs backwards, also when several threads wait.
+    fn move_to(&self, moment: Duration) {
+        let mut time = self.time.lock().unwrap_or_else(PoisonError::into_inner);
+        *time = moment.max(*time);
+    }
+}
+
+impl fmt::Debug for FakeClock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FakeClock").field("time", &self.now()).finish_non_exhaustive()
+    }
 }
 
 impl Clock for FakeClock {
@@ -506,7 +612,12 @@ impl Clock for FakeClock {
     }
 
     fn pause(&self, time: Duration) {
-        *self.time.lock().unwrap_or_else(PoisonError::into_inner) += time;
+        let end = self.now() + time;
+        while let Some((moment, event)) = self.due(end) {
+            self.move_to(moment);
+            event();
+        }
+        self.move_to(end);
     }
 }
 
