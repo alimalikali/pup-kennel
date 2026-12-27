@@ -7,7 +7,9 @@ use std::{
     io::{BufRead, BufReader},
     net::TcpListener,
     path::PathBuf,
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
@@ -48,6 +50,16 @@ impl Desk {
     fn kennel(&self, arguments: &[&str]) -> Answer {
         self.command(KENNEL).args(arguments).output().unwrap().into()
     }
+
+    /// A server that somebody started in the folder of the project, and its port.
+    fn server(&self) -> (Child, String) {
+        let listen = "import socket, time; s = socket.create_server(('127.0.0.1', 0)); \
+                      print(s.getsockname()[1], flush=True); time.sleep(60)";
+        let mut server = self.command("python3").args(["-c", listen]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
+        (server, port.trim().to_owned())
+    }
 }
 
 impl From<Output> for Answer {
@@ -64,6 +76,11 @@ fn saves_changes_and_removes_a_project() {
     assert_eq!((added.code, added.err.as_str()), (Some(0), ""));
     let saved = "Saved shop\n  Folder   ~/shop\n  Command  npm run dev\n  Port     3100\n";
     assert_eq!(added.out, format!("{saved}To start it, run: kennel start shop\n"));
+    // Many folders give the same name, such as `frontend`.
+    let again = desk.kennel(&["add"]);
+    let said =
+        "There is already a project called \"shop\". To save this one, give it another name with --name\n";
+    assert_eq!((again.code, again.err.as_str()), (Some(2), said));
 
     let options = ["--name", "Shop API", "--port", "none", "--auto-sleep", "30"];
     let edited = desk.kennel(&[&["edit", "shop"], &options[..]].concat());
@@ -137,18 +154,54 @@ fn closes_the_port_of_a_dev_server_also_when_the_home_folder_is_a_link() {
     let desk = Desk::new();
     let link = desk.0.path().join("link");
     std::os::unix::fs::symlink(desk.home(), &link).unwrap();
-    let listen = "import socket, time; s = socket.create_server(('127.0.0.1', 0)); \
-                  print(s.getsockname()[1], flush=True); time.sleep(60)";
-    let mut server = desk.command("python3").args(["-c", listen]).stdout(Stdio::piped()).spawn().unwrap();
-    let mut port = String::new();
-    BufReader::new(server.stdout.take().unwrap()).read_line(&mut port).unwrap();
-    let port = port.trim();
-
+    let (mut server, port) = desk.server();
     let stopped =
-        Answer::from(desk.command(KENNEL).env("HOME", &link).args(["stop", port]).output().unwrap());
+        Answer::from(desk.command(KENNEL).env("HOME", &link).args(["stop", &port]).output().unwrap());
     let said = format!("Stopped shop. Port {port} is free\n");
     assert_eq!((stopped.code, stopped.out, stopped.err), (Some(0), said, String::new()));
     assert!(!server.wait().unwrap().success());
+}
+
+#[test]
+fn says_where_the_output_of_a_project_is_that_somebody_else_started() {
+    let desk = Desk::new();
+    desk.kennel(&["add"]);
+    let never_ran = desk.kennel(&["logs", "shop"]);
+    assert_eq!((never_ran.code, never_ran.err.as_str()), (Some(0), "shop has not printed anything yet\n"));
+    let not_asked = desk.kennel(&["logs", "shop", "-n", "0"]);
+    assert_eq!((not_asked.code, not_asked.err.as_str()), (Some(0), ""));
+
+    let (mut server, port) = desk.server();
+    desk.kennel(&["edit", "shop", "--port", &port]);
+    let elsewhere = desk.kennel(&["logs", "shop"]);
+    server.kill().unwrap();
+    server.wait().unwrap();
+    let said = "Kennel did not start shop, so what it prints now is where it was started\n";
+    assert_eq!((elsewhere.code, elsewhere.out.as_str(), elsewhere.err.as_str()), (Some(0), "", said));
+}
+
+#[test]
+fn a_mistake_in_the_saved_projects_hides_nothing_else() {
+    let desk = Desk::new();
+    desk.kennel(&["add"]);
+    let file = desk.home().join(".config/pup-kennel/projects.toml");
+    fs::write(&file, fs::read_to_string(&file).unwrap().replace("port = 3100", "port = 3100,")).unwrap();
+    for (arguments, part) in [
+        (&["ports"] as &[&str], ""),
+        (&["ports", "--json"], "\"ports\": ["),
+        (&["status"], "\nMemory "),
+        (&["leftovers"], "Nothing was left running."),
+    ] {
+        let answer = desk.kennel(arguments);
+        assert!(!answer.out.is_empty() && answer.out.contains(part), "{arguments:?}: {}", answer.out);
+        assert_eq!(answer.code, Some(1), "{arguments:?}");
+        assert!(answer.err.contains("projects.toml has a mistake in it"), "{arguments:?}: {}", answer.err);
+    }
+    // These need to know the projects.
+    for arguments in [&[] as &[&str], &["list"], &["leftovers", "--stop"], &["stop", "1"]] {
+        let answer = desk.kennel(arguments);
+        assert_eq!((answer.code, answer.out.as_str()), (Some(1), ""), "{arguments:?}: {}", answer.err);
+    }
 }
 
 #[test]
@@ -157,8 +210,10 @@ fn works_without_systemd_as_far_as_that_goes() {
     assert_eq!(desk.kennel(&["wake", "--all"]).out, "Nothing sleeps.\n");
     desk.kennel(&["add"]);
     let start = desk.kennel(&["start", "shop"]);
-    assert_eq!(start.code, Some(5), "{}", start.err);
-    assert!(start.err.starts_with("systemd is not running for this user"), "{}", start.err);
+    // A stop that needs systemd says the same.
+    let said = "systemd is not running for this user, so Kennel can't start or stop projects. \
+                Run `kennel doctor` for details\n";
+    assert_eq!((start.code, start.err.as_str()), (Some(5), said));
     let doctor = desk.kennel(&["doctor"]);
     assert_eq!(
         (doctor.code, doctor.err.as_str()),
@@ -206,6 +261,21 @@ fn completions_need_no_session() {
         assert!(output.status.success() && script.contains("leftovers"), "{shell}");
         assert!(!script.contains("watch"), "{shell} offers a command that the help leaves out");
     }
+}
+
+#[test]
+fn stops_following_a_project_when_nobody_reads_any_more() {
+    let desk = Desk::new();
+    desk.kennel(&["add"]);
+    let mut command = desk.command(KENNEL);
+    let mut following = command.args(["logs", "shop", "--follow"]).stdout(Stdio::piped()).spawn().unwrap();
+    drop(following.stdout.take());
+    let end = Instant::now() + Duration::from_secs(10);
+    while following.try_wait().unwrap().is_none() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = following.kill();
+    assert!(following.wait().unwrap().success(), "it waited for the project to print something");
 }
 
 #[test]

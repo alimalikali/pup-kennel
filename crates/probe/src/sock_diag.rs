@@ -2,7 +2,7 @@
 
 use std::{
     io, iter,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     os::fd::OwnedFd,
     time::Duration,
 };
@@ -67,8 +67,20 @@ impl SocketId {
 
     /// The local address.
     pub fn address(&self) -> IpAddr {
+        self.read_address(&self.raw[4..20])
+    }
+
+    /// This end of a connection, and the other end. For the socket at the other end it is the other way
+    /// round, also when an IPv4 visitor is connected to an IPv6 server.
+    pub fn ends(&self) -> [SocketAddr; 2] {
+        let [a, b, c, d, ..] = self.raw;
+        let there = self.read_address(&self.raw[20..36]);
+        [(self.address(), [a, b]), (there, [c, d])].map(|(ip, port)| (ip, u16::from_be_bytes(port)).into())
+    }
+
+    fn read_address(&self, raw: &[u8]) -> IpAddr {
         let mut address = [0; 16];
-        address.copy_from_slice(&self.raw[4..20]);
+        address.copy_from_slice(raw);
         if self.family == IPV6 {
             return Ipv6Addr::from(address).to_canonical();
         }
@@ -352,6 +364,32 @@ mod tests {
         assert_eq!(read[1].0 & INTERRUPTED, INTERRUPTED);
         assert_eq!(read[2].1, Message::Done);
         assert_eq!(read.len(), 3, "the answer to an earlier question is left out");
+    }
+
+    #[test]
+    fn the_two_ends_of_a_connection_fit_together() {
+        let address = |ip: &str| match ip.parse().unwrap() {
+            IpAddr::V4(ip) => {
+                let mut raw = [0; 16];
+                raw[..4].copy_from_slice(&ip.octets());
+                raw
+            }
+            IpAddr::V6(ip) => ip.octets(),
+        };
+        let id = |family, (here, port): (&str, u16), (there, other): (&str, u16)| {
+            SocketId::from_addresses(family, (address(here), port), (address(there), other))
+        };
+        let visitor = id(IPV4, ("127.0.0.1", 40_000), ("127.0.0.2", 3000));
+        assert_eq!(visitor.ends(), ["127.0.0.1:40000", "127.0.0.2:3000"].map(|end| end.parse().unwrap()));
+        for server in [
+            id(IPV4, ("127.0.0.2", 3000), ("127.0.0.1", 40_000)),
+            id(IPV6, ("::ffff:127.0.0.2", 3000), ("::ffff:127.0.0.1", 40_000)),
+        ] {
+            let [here, there] = server.ends();
+            assert_eq!(visitor.ends(), [there, here]);
+        }
+        let page = id(IPV6, ("::1", 40_000), ("::1", 3000)).ends();
+        assert_eq!(page, ["[::1]:40000", "[::1]:3000"].map(|end| end.parse().unwrap()));
     }
 
     #[test]

@@ -48,8 +48,10 @@ leaves it alone in a unit that comes over D-Bus. (`ExecStartEx` with `no-env-exp
 `$`, but systemd 249 can't read that back from its own files after `daemon-reload` and then loses the project.)
 
 **Environment.** Node version managers live in the interactive startup files of the shell, and a program
-started from the menu never sees those. So Kennel asks the login shell once, in the project's folder, for its
-environment and keeps the answer in `$XDG_RUNTIME_DIR/pup-kennel/env/` (mode 0600, memory only, gone at
+started from the menu never sees those. So Kennel asks the user's shell once, in the project's folder, for its
+environment, as an interactive login shell. bash would skip `.bashrc` then, which every terminal window reads. So
+bash is a login shell first and becomes an interactive one that is no login shell, as after logging in and opening
+a terminal window. Kennel keeps the answer in `$XDG_RUNTIME_DIR/pup-kennel/env/` (mode 0600, memory only, gone at
 logout). The answer is thrown away when a startup file or a version file such as `.nvmrc` changes. If the shell
 does not answer within 5 seconds, the project starts with the session's environment and its log says so. Marks
 of AI tools and of Kennel itself never reach a project.
@@ -112,6 +114,11 @@ no visitor connected and less than 2% processor use. That is measured by the min
 others work for a moment now and then while nobody uses them. Automatic sleep is only for a project that listens
 on a port: nobody could visit another one, so nothing would wake it. While visitors can't be counted, every
 project stays awake.
+
+What a project is connected to inside itself, such as its own API or a database engine that it started, is no
+visitor. Both ends of such a connection carry the number of the project's cgroup. Every connection counts while a
+browser or an editor that the project opened runs in there too, and always for dev servers outside Kennel, which
+may share their cgroup with a browser.
 
 Projects that start containers can't sleep, also when a script starts them, because the containers run outside the
 unit. Neither can a project that Kennel did not start, until it is restarted with Kennel.

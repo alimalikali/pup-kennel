@@ -10,6 +10,7 @@ use kennel_core::{
 use super::{
     find,
     show::{Need, look},
+    start::Waiting,
 };
 use crate::{
     exit::{Exit, Failure},
@@ -44,6 +45,7 @@ pub fn leftovers(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
     let mut problems = Vec::new();
     for stray in strays.iter().filter(|stray| stray.left_running) {
         let name = one_line(&stray.name);
+        let _line = Waiting::until(&format!("{name} to end"));
         match kennel.stop_stray(stray) {
             Ok(()) => page.line(format!("Stopped {name}. {}", text::free(&stray.ports))),
             Err(problem) => problems.push(Failure::from(problem).about(&name)),
@@ -57,8 +59,10 @@ pub fn leftovers(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
 
 fn end(kennel: &Kennel, typed: &str, how: Stop) -> Result<String, Failure> {
     let project = find(kennel, typed)?;
+    let name = one_line(&project.name);
+    let _line = Waiting::until(&format!("{name} to end"));
     kennel.stop(&project.id, how)?;
-    Ok(format!("Stopped {}", one_line(&project.name)))
+    Ok(format!("Stopped {name}"))
 }
 
 /// `freed` are the ports that this command closed already. One server often holds several of them.
@@ -70,6 +74,7 @@ fn close(
     freed: &mut Vec<Port>,
 ) -> Result<String, Failure> {
     let port: Port = typed.parse().map_err(|problem| Failure::new(Exit::Usage, problem))?;
+    let _line = Waiting::until(&format!("port {port} to be free"));
     match kennel.close_port_as(port, yes, how) {
         Err(CloseError::Free(_)) if freed.contains(&port) => Ok(text::free(&[port])),
         Err(problem) => Err(not_closed(problem, yes)),

@@ -1,7 +1,8 @@
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     env,
+    net::SocketAddr,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -153,14 +154,34 @@ impl Probe for KernelProbe {
     }
 
     fn visitors(&self, ports: &[Port]) -> Result<BTreeMap<Port, u32>, ProbeError> {
+        self.visitors_from_outside(ports, &[])
+    }
+
+    fn visitors_from_outside(
+        &self,
+        ports: &[Port],
+        cgroup_ids: &[u64],
+    ) -> Result<BTreeMap<Port, u32>, ProbeError> {
         let mut visitors: BTreeMap<Port, u32> = ports.iter().map(|&port| (port, 0)).collect();
-        if !visitors.is_empty() {
-            // Both ends of a connection inside the laptop are in this list, but only the server's end
-            // has the port on its own side.
-            for socket in self.sockets.borrow_mut().list(CONNECTED, ports)? {
-                if let Some(count) = socket.id.port().and_then(|port| visitors.get_mut(&port)) {
-                    *count += 1;
-                }
+        if visitors.is_empty() {
+            return Ok(visitors);
+        }
+        // Both ends of a connection inside the laptop are in this list, but only the server's end has the
+        // port on its own side. The kernel must not leave out the visitor's end when its cgroup matters.
+        let mut sockets = self.sockets.borrow_mut();
+        let found = sockets.list(CONNECTED, if cgroup_ids.is_empty() { ports } else { &[] })?;
+        let inside: HashSet<(u64, [SocketAddr; 2])> = found
+            .iter()
+            .filter(|socket| cgroup_ids.contains(&socket.cgroup_id))
+            .map(|socket| (socket.cgroup_id, socket.id.ends()))
+            .collect();
+        for socket in found {
+            let [here, there] = socket.id.ends();
+            if inside.contains(&(socket.cgroup_id, [there, here])) {
+                continue;
+            }
+            if let Some(count) = socket.id.port().and_then(|port| visitors.get_mut(&port)) {
+                *count += 1;
             }
         }
         Ok(visitors)

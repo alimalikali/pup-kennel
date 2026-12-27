@@ -177,7 +177,6 @@ mod tests {
         fn bash(startup: &str) -> Self {
             let desk = Self::with("bash").unwrap();
             desk.write(".bashrc", startup);
-            desk.write(".profile", ". ~/.bashrc");
             desk
         }
 
@@ -260,6 +259,41 @@ two'
             for name in REMOVED.iter().chain(&["SECRET", "XDG_ACTIVATION_TOKEN"]) {
                 assert_eq!(value(&variables, name), None, "{shell}");
             }
+        }
+    }
+
+    #[test]
+    fn bash_reads_bashrc_after_login_files_that_leave_it_out() {
+        let desk = Desk::bash("export FROM_BASHRC=1 LAST=bashrc");
+        // bash reads only one of these. Each one here goes before the ones that are there already.
+        for file in [".profile", ".bash_login", ".bash_profile"] {
+            desk.write(file, &format!("export FROM_LOGIN={file} LAST=login"));
+            let variables = desk.answer();
+            assert_eq!(value(&variables, "FROM_LOGIN"), Some(file));
+            assert_eq!(value(&variables, "FROM_BASHRC"), Some("1"), "{file}");
+            assert_eq!(value(&variables, "LAST"), Some("bashrc"), "{file}");
+        }
+    }
+
+    /// The files that Debian and Ubuntu put into a new home folder read each other like this.
+    #[test]
+    fn bash_does_the_work_of_bashrc_once() {
+        let desk = Desk::bash("case $- in *i*) ;; *) return;; esac\necho x >> ~/count\nexport FROM_BASHRC=1");
+        desk.write(".profile", "if [ -n \"$BASH_VERSION\" ]; then . ~/.bashrc; fi\nexport FROM_PROFILE=1");
+        let variables = desk.answer();
+        assert_eq!(value(&variables, "FROM_PROFILE"), Some("1"));
+        assert_eq!(value(&variables, "FROM_BASHRC"), Some("1"));
+        assert_eq!(desk.read("count").lines().count(), 1);
+    }
+
+    #[test]
+    fn bash_answers_when_an_interactive_login_goes_on_to_another_shell() {
+        for other in ["zsh", "fish"] {
+            let desk = Desk::bash("export FROM_BASHRC=1");
+            desk.write(".bash_profile", &format!("export FROM_LOGIN=1\ncase $- in *i*) exec {other};; esac"));
+            let variables = desk.answer();
+            assert_eq!(value(&variables, "FROM_LOGIN"), Some("1"), "{other}");
+            assert_eq!(value(&variables, "FROM_BASHRC"), Some("1"), "{other}");
         }
     }
 

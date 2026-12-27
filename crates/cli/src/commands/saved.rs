@@ -33,7 +33,12 @@ pub fn add(parts: &Parts, folder: Option<PathBuf>, changes: Changes, page: &mut 
     if draft.command.trim().is_empty() {
         draft.command = ask_for_command(&draft.name)?;
     }
-    let project = parts.kennel()?.add(draft)?;
+    let project = parts.kennel()?.add(draft).map_err(|problem| match problem {
+        StoreError::Draft(DraftProblem::NameTaken(_)) => {
+            Failure::from(problem).with_next("To save this one, give it another name with --name")
+        }
+        problem => problem.into(),
+    })?;
     page.line(format!("Saved {}", one_line(&project.name)));
     describe(&project, &parts.paths.home, page);
     page.line(format!("To start it, run: kennel start {}", project.id));

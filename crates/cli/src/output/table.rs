@@ -8,8 +8,9 @@ use super::page::{Page, Tone};
 
 /// Columns between two cells.
 const GAP: usize = 2;
-/// A cell is never cut shorter than this.
-const SHORTEST: usize = 8;
+/// Only longer texts are cut, and not below this. So no port and no size is ever cut: half a number is
+/// another number.
+const SHORTEST: usize = 16;
 
 /// One piece of text in a table.
 #[derive(Clone, Debug, Default)]
@@ -52,7 +53,7 @@ impl Table {
         let widest = |column| self.rows.iter().filter_map(|row| row.get(column)).map(Cell::width).max();
         let mut widths: Vec<usize> = (0..columns).map(|column| widest(column).unwrap_or_default()).collect();
         if let Some(width) = page.look.width {
-            shrink(&mut widths, width.saturating_sub(self.indent));
+            widths = fit(&widths, width.saturating_sub(self.indent));
         }
         for row in &self.rows {
             // Spaces wait until something follows, so no line ends with one.
@@ -79,15 +80,22 @@ impl Cell {
     }
 }
 
-/// Make the widest columns narrower until the row fits.
-fn shrink(widths: &mut [usize], room: usize) {
-    let gaps = GAP * widths.iter().filter(|width| **width > 0).count().saturating_sub(1);
-    let mut excess = (widths.iter().sum::<usize>() + gaps).saturating_sub(room);
-    while excess > 0 {
-        let Some(widest) = widths.iter_mut().max().filter(|width| **width > SHORTEST) else { return };
-        *widest -= 1;
-        excess -= 1;
+/// Make the widest columns narrower until the row fits. When that is not enough, leave out the last column.
+fn fit(widths: &[usize], room: usize) -> Vec<usize> {
+    let [others @ .., last] = widths else { return Vec::new() };
+    if others.is_empty() {
+        return vec![room.min(*last)];
     }
+    let gaps = GAP * widths.iter().filter(|width| **width > 0).count().saturating_sub(1);
+    let excess = (widths.iter().sum::<usize>() + gaps).saturating_sub(room);
+    let mut fitting = widths.to_vec();
+    for _ in 0..excess {
+        match fitting.iter_mut().max().filter(|width| **width > SHORTEST) {
+            Some(widest) => *widest -= 1,
+            None => return fit(others, room),
+        }
+    }
+    fitting
 }
 
 /// The beginning of a text that is too long, with an ellipsis.
@@ -139,7 +147,7 @@ mod tests {
     #[test]
     fn long_text_is_cut_to_the_width_of_the_terminal() {
         let long = "日本語のとても長い名前のプロジェクト";
-        for width in 24..90 {
+        for width in 4..90 {
             for line in written(
                 &[[long, "12", "npm run dev -- --host 0.0.0.0 --port 3000"], ["a", "1", "b"]],
                 Some(width),

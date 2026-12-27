@@ -1,20 +1,26 @@
 //! Starting projects, and waiting until they listen.
 
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal, Read, Write},
+    os::unix::net::UnixStream,
+    thread,
     time::{Duration, Instant},
 };
 
 use kennel_core::{
-    HolderKind, Port, Project,
+    HolderKind, Port, Project, ProjectState,
     engine::{Kennel, Ready, StartError, StartOptions},
     words::{self, one_line},
 };
+use signal_hook::{consts::SIGINT, low_level};
 
-use super::{find, stop::not_closed};
+use super::{find, show::look_at, stop::not_closed};
 use crate::{
     exit::{Exit, Failure},
-    output::page::Page,
+    output::{
+        page::{Page, columns},
+        table::cut,
+    },
     wiring::Parts,
 };
 
@@ -32,8 +38,19 @@ pub fn start(
     let kennel = parts.kennel()?;
     let project = find(&kennel, typed)?;
     let begin = Instant::now();
+    let before = look_at(parts, &project.id)?;
+    if before.as_ref().is_some_and(|view| view.state == ProjectState::Asleep) {
+        let asleep = format!("\"{}\" is asleep", one_line(&project.name));
+        let next = format!("To wake it, run: kennel wake {}", project.id);
+        return Err(Failure::new(Exit::Failed, asleep).with_next(next));
+    }
     let _line = Waiting::for_start_of(&project);
     kennel.start(&project.id, options).map_err(|problem| not_started(problem, &project))?;
+    if options.take_port
+        && let Some(holder) = before.and_then(|view| view.port_taken_by)
+    {
+        page.line(format!("Stopped {}", one_line(&holder.name)));
+    }
     if wait {
         until_ready(&kennel, &project, begin, page)?;
     } else {
@@ -61,6 +78,8 @@ pub fn until_ready(
     page: &mut Page,
 ) -> Result<Option<Port>, Failure> {
     let name = one_line(&project.name);
+    // Without this, Ctrl+C ends the command just as well, only without a word.
+    let _ = explain_ctrl_c(format!("{name} keeps running. To stop it, run: kennel stop {}", project.id));
     let ready = kennel.wait_until_ready(&project.id, TIME_TO_LISTEN);
     match ready.map_err(|problem| not_started(problem, project))? {
         Ready::On(port) => {
@@ -117,30 +136,53 @@ pub fn not_started(problem: StartError, project: &Project) -> Failure {
     }
 }
 
-/// One line that says what a person waits for. It is gone when the wait is over.
-pub struct Waiting {
-    is_shown: bool,
+/// Ctrl+C ends only the wait, not what somebody waits for. Say so before it ends the command.
+fn explain_ctrl_c(what_goes_on: String) -> io::Result<()> {
+    let (mut pressed, press) = UnixStream::pair()?;
+    low_level::pipe::register(SIGINT, press)?;
+    thread::spawn(move || {
+        if pressed.read_exact(&mut [0]).is_ok() {
+            erase_line();
+            let _ = writeln!(io::stderr(), "{what_goes_on}");
+            // A script that runs this command ends, too, only when the signal itself ends it.
+            let _ = low_level::emulate_default_handler(SIGINT);
+        }
+    });
+    Ok(())
 }
+
+/// One line that says what a person waits for. It is gone when the wait is over.
+pub struct Waiting;
 
 impl Waiting {
     pub fn for_start_of(project: &Project) -> Self {
-        let is_shown = io::stderr().is_terminal();
-        if is_shown {
-            let what = match project.port {
-                Some(port) => format!("to listen on port {port}"),
-                None => "to start".to_owned(),
-            };
-            let _ = write!(io::stderr(), "Waiting for {} {what}…", one_line(&project.name));
+        let name = one_line(&project.name);
+        match project.port {
+            Some(port) => Self::until(&format!("{name} to listen on port {port}")),
+            None => Self::until(&format!("{name} to start")),
         }
-        Self { is_shown }
+    }
+
+    /// `what` goes on after `Waiting for`.
+    pub fn until(what: &str) -> Self {
+        if io::stderr().is_terminal() {
+            let line = format!("Waiting for {what}…");
+            // In one row, also with the ^C that a terminal adds, because only one is erased.
+            let _ = write!(io::stderr(), "{}", cut(&line, columns(io::stderr()).saturating_sub(3)));
+        }
+        Self
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        if self.is_shown {
-            // Back to the first column, and erase the line.
-            let _ = write!(io::stderr(), "\r\x1b[K");
-        }
+        erase_line();
+    }
+}
+
+fn erase_line() {
+    if io::stderr().is_terminal() {
+        // Back to the first column, and erase the line.
+        let _ = write!(io::stderr(), "\r\x1b[K");
     }
 }

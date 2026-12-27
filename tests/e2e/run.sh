@@ -162,11 +162,16 @@ answer=$(page "$web")
 visit=$(($(now) - begin_visit))
 check "a visit right after it fell asleep wakes it, too ($visit ms)" '[ "$answer" = "hello from bashrc" ]'
 k sleep e2e-web
+k start e2e-web
+check "a start says that it is asleep" '[[ $code = 1 && $err = "\"e2e-web\" is asleep. To wake it, run: kennel wake e2e-web" ]]'
 k watch
 check "a second watcher leaves at once" '[ $code = 0 ] && [ $ms -lt 4000 ]'
 k wake e2e-web
 check "it wakes by hand" '[[ $code = 0 && $(state e2e-web) = awake ]]'
+k edit e2e-web --port none
 k sleep e2e-web
+check "it says which page wakes it, also without a saved port" '[[ $code = 0 && $out = *"opens http://localhost:$web" ]]'
+k edit e2e-web --port "$web"
 k wake --all
 check "everybody wakes" '[[ $code = 0 && $out = "e2e-web is awake" && $(state e2e-web) = awake ]]'
 k wake --all
@@ -209,6 +214,10 @@ check "asking ends it, too, after 5 seconds ($ms ms)" '[ $code = 0 ] && ! is_ope
 k start e2e-web --no-wait
 check "a start without waiting returns at once" '[[ $code = 0 && $out = "Started e2e-web" ]]'
 eventually 20 "is_open $web"
+k add "$(folder e2e-slow)" --name e2e-slow --command "sleep 60" --port "$(free_port)"
+said=$(timeout --preserve-status --signal=INT 3 kennel start e2e-slow 2>&1; echo "code $?")
+check "Ctrl+C ends only the wait for a start, and says so" '[[ $said = *"run: kennel stop e2e-slow${nl}code 130" && $(state e2e-slow) = starting ]]'
+k stop e2e-slow
 k stop e2e-web e2e-stubborn "$web" nobody
 check "several are stopped, and each problem is said" '[[ $code = 1 && $out = "Stopped e2e-web" && $err = *"\"e2e-stubborn\" is not running"*"port $web"*"\"nobody\""* ]]'
 (kennel start e2e-web; echo $?) >"$work/first" 2>&1 &
@@ -234,7 +243,7 @@ save e2e-late "$web"
 k start e2e-late
 check "a taken port needs a decision" '[[ $code = 6 && $err = *"Port $web is taken by"*"kennel start e2e-late --take-port"* ]]'
 k start e2e-late --take-port
-check "taking it stops the other one" '[ $code = 0 ] && ! kill -0 $other 2>/dev/null && [ "$(helpers $web)" = 0 ] && [ "$(state e2e-late)" = awake ]'
+check "taking it stops the other one, and names it" '[[ $code = 0 && $out = "Stopped e2e-web${nl}e2e-late listens on port $web"* ]] && ! kill -0 $other 2>/dev/null && [ "$(helpers $web)" = 0 ] && [ "$(state e2e-late)" = awake ]'
 k stop e2e-late
 
 ## Dev servers that Kennel did not start

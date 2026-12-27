@@ -32,9 +32,17 @@ pub fn environment(shell: &Path, dir: &Path, base: &[String], limit: Duration) -
     let command = format!("exec /bin/sh -c '{print}' {}", halves.join(" "));
     // In a session of its own, the shell can't take over the terminal that Kennel may run in. Its
     // number stays the same: `setsid` becomes the shell.
-    let mut child = Command::new("/usr/bin/setsid")
-        .arg(shell)
-        .args(["-l", "-i", "-c", &command])
+    let mut question = Command::new("/usr/bin/setsid");
+    question.arg(shell);
+    if shell.file_name().is_some_and(|name| name == "bash") {
+        // An interactive login shell of bash skips `.bashrc`, where nvm and others write themselves. So bash
+        // does what logging in and then opening a terminal window does: it is a login shell first, and
+        // becomes an interactive one.
+        question.args(["-l", "-c", r#"exec "$0" "$@""#]).arg(shell).args(["-i", "-c", &command]);
+    } else {
+        question.args(["-l", "-i", "-c", &command]);
+    }
+    let mut child = question
         .current_dir(dir)
         .env_clear()
         .envs(base.iter().filter_map(|variable| variable.split_once('=')))

@@ -10,7 +10,7 @@ use kennel_core::{ProjectState, engine::StartOptions, words::one_line};
 
 use super::{
     find,
-    show::{Need, look},
+    show::look_at,
     start::{Waiting, not_started, until_ready},
 };
 use crate::{
@@ -25,8 +25,7 @@ pub fn project(parts: &Parts, typed: &str, page: &mut Page) -> Result<(), Failur
     let kennel = parts.kennel()?;
     let project = find(&kennel, typed)?;
     let begin = Instant::now();
-    let mut projects = look(parts, Need::WhatRuns)?.projects.into_iter();
-    let now = projects.find(|view| view.project.id == project.id);
+    let now = look_at(parts, &project.id)?;
     let (state, open) = now.map_or((ProjectState::Off, Vec::new()), |view| (view.state, view.ports));
     let port = match state {
         ProjectState::Awake | ProjectState::Elsewhere(_) => open.first().copied(),

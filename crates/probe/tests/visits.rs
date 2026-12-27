@@ -7,13 +7,13 @@ use std::{
     io::Write,
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process,
+    process::{self, Child, Command},
     thread::sleep,
     time::Duration,
 };
 
 use kennel_core::{
-    ProjectId,
+    Port, ProjectId,
     traits::{Probe, VisitSensor},
 };
 use kennel_probe::{KernelProbe, KernelVisitSensor};
@@ -91,8 +91,9 @@ fn notices_visits_and_nothing_else() {
 
     new_visitors(sensor, &project, id, &web);
     open_connections(sensor, &project, id, &web);
-    if group.is_some() {
+    if let Some(group) = &group {
         own_connections(sensor, &project, id, &database);
+        connections_inside(group, id, &web, cgroup_of(&database));
     }
     if let Ok(both) = TcpListener::bind("[::]:0") {
         let port = both.local_addr().unwrap().port();
@@ -153,4 +154,41 @@ fn own_connections(sensor: &mut KernelVisitSensor, project: &ProjectId, id: u64,
     sensor.attend(project, id).unwrap();
     answer.write_all(&[b'x'; 5000]).unwrap();
     assert!(!visited(sensor));
+}
+
+/// A program that keeps a connection open until it is dropped, and the server's end of it.
+struct Program(Child, #[expect(dead_code, reason = "the connection ends with it")] TcpStream);
+
+impl Program {
+    fn connected_to(server: &TcpListener) -> Self {
+        let port = server.local_addr().unwrap().port();
+        let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{port} && exec sleep 60");
+        let program = Command::new("bash").args(["-c", &connect]).spawn().unwrap();
+        Self(program, server.accept().unwrap().0)
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What a project says to itself is no visit. Whoever comes from another cgroup is a visitor, also when that
+/// is another project.
+fn connections_inside(group: &OwnGroup, id: u64, web: &TcpListener, other: u64) {
+    let probe = KernelProbe::new().unwrap();
+    let port = Port::try_from(web.local_addr().unwrap().port()).unwrap();
+    let count = |closed: &[u64]| probe.visitors_from_outside(&[port], closed).unwrap()[&port];
+    let own = Program::connected_to(web);
+    assert_eq!((count(&[id]), count(&[other]), count(&[])), (0, 1, 1), "a program of the project");
+    assert!(enter(&group.before));
+    let visitor = Program::connected_to(web);
+    assert!(enter(&group.folder));
+    assert_eq!((count(&[id]), count(&[id, other]), count(&[])), (1, 1, 2), "a program from outside, too");
+    drop(own);
+    assert_eq!(count(&[id]), 1);
+    drop(visitor);
+    assert_eq!(count(&[]), 0);
 }

@@ -265,8 +265,8 @@ impl Watcher {
             return;
         }
         self.next_visitor_check = now + VISITOR_CHECK;
-        let cgroup_ids: Vec<u64> = drowsy.iter().map(|(unit, _)| unit.cgroup_id).collect();
-        let free = self.without_visitors(&cgroup_ids);
+        let units: Vec<&Unit> = drowsy.iter().map(|(unit, _)| &**unit).collect();
+        let free = self.without_visitors(&units);
         for (unit, limit) in &mut drowsy {
             if !free.contains(&unit.cgroup_id) {
                 self.idle.restart(&unit.project, now);
@@ -285,21 +285,28 @@ impl Watcher {
     ///
     /// A project that does not listen can't be visited, so nobody could wake it either. And while the
     /// kernel does not answer, somebody may be connected.
-    fn without_visitors(&mut self, cgroup_ids: &[u64]) -> Vec<u64> {
+    fn without_visitors(&mut self, units: &[&Unit]) -> Vec<u64> {
         if self.probe.refresh().is_err() {
             return Vec::new();
         }
         let listeners = self.probe.snapshot().listeners.iter();
         let doors: Vec<(u64, Port)> = listeners
-            .filter(|listener| cgroup_ids.contains(&listener.cgroup_id))
+            .filter(|listener| units.iter().any(|unit| unit.cgroup_id == listener.cgroup_id))
             .map(|listener| (listener.cgroup_id, listener.port))
             .collect();
         let ports: Vec<Port> = doors.iter().map(|(_, port)| *port).collect();
-        let Ok(visitors) = self.probe.visitors(&ports) else { return Vec::new() };
+        // A project that is connected to itself has no visitor. But a browser that it opened is inside, too,
+        // and somebody may look at the page there.
+        let closed: Vec<u64> = units
+            .iter()
+            .filter(|unit| guests(&*self.probe, unit).is_empty())
+            .map(|unit| unit.cgroup_id)
+            .collect();
+        let Ok(visitors) = self.probe.visitors_from_outside(&ports, &closed) else { return Vec::new() };
         let is_visited = |port: &Port| visitors.get(port).is_some_and(|&count| count > 0);
         let doors_of = |id: u64| doors.iter().filter(move |(owner, _)| *owner == id).map(|(_, port)| port);
         let is_free = |id: &u64| doors_of(*id).next().is_some() && !doors_of(*id).any(is_visited);
-        cgroup_ids.iter().copied().filter(is_free).collect()
+        units.iter().map(|unit| unit.cgroup_id).filter(is_free).collect()
     }
 
     /// Wake everybody, also when one of them does not wake up.
