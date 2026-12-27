@@ -2,7 +2,7 @@
 
 mod leftovers;
 mod show;
-mod sleep;
+pub mod sleep;
 mod start;
 mod stop;
 
@@ -14,6 +14,7 @@ use crate::{
     args::{Args, Command},
     exit::Failure,
     output::page::Page,
+    watch::watch,
     wiring::Parts,
 };
 
@@ -35,5 +36,6 @@ pub fn run(args: Args, program: PathBuf, page: &mut Page) -> Result<(), Failure>
         Some(Command::Wake { project: Some(project), .. }) => sleep::wake(&parts, &project, page),
         Some(Command::Wake { .. }) => sleep::wake_all(&parts, page),
         Some(Command::Sleep { project }) => sleep::sleep(&parts, &project, page),
+        Some(Command::Watch) => watch(&parts, page),
     }
 }

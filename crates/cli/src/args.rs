@@ -71,6 +71,9 @@ pub enum Command {
         #[arg(long, conflicts_with = "project")]
         all: bool,
     },
+    /// Look after sleeping projects. systemd starts this when a project sleeps
+    #[command(hide = true)]
+    Watch,
 }
 
 #[derive(Clone, Copy, Debug, Options)]
