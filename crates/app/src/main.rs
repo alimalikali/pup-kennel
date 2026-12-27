@@ -64,6 +64,9 @@ fn open() -> Result<(), Box<dyn Error>> {
         // Two windows are better than none.
         Err(_) => None,
     };
+    if ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"].iter().all(|name| env::var_os(name).is_none()) {
+        return Err("There is no desktop here to open a window on. In a terminal, use `kennel`".into());
+    }
     let uid = current_uid();
     // Linux names the folder of a process without links, so a home folder that is one would match nothing.
     let home = fs::canonicalize(&paths.home).unwrap_or_else(|_| paths.home.clone());
