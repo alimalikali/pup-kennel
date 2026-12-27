@@ -1,6 +1,19 @@
 //! Saved projects in one small text file that people may also edit by hand.
 
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+mod disk;
+mod draft;
+mod format;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    fs,
+    io::{self, ErrorKind},
+    os::unix::fs::MetadataExt,
+    path::PathBuf,
+    time::Duration,
+};
 
 use crate::{Draft, Port, Project, ProjectId};
 
@@ -26,7 +39,7 @@ pub struct Saved {
 
 /// Choices made in the window.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Keep an icon in the panel when the window is closed.
     pub tray_icon: bool,
@@ -116,40 +129,119 @@ impl ProjectStore {
 
     /// Read the file. A missing file means nothing is saved yet.
     pub fn load(&self) -> Result<Saved, StoreError> {
-        todo!("store")
+        match fs::read(&self.path) {
+            Ok(bytes) => format::read(&self.path, &bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Saved::default()),
+            Err(source) => Err(self.unusable(source)),
+        }
     }
 
     /// Read the file only if it changed since `seen` (its change time and size).
     ///
     /// The window calls this every second, so an unchanged file must cost no more than one `stat`.
-    pub fn load_if_changed(&self, _seen: &mut Option<Fingerprint>) -> Result<Option<Saved>, StoreError> {
-        todo!("store")
+    /// A file that can't be used is read again by every call, until it is repaired.
+    pub fn load_if_changed(&self, seen: &mut Option<Fingerprint>) -> Result<Option<Saved>, StoreError> {
+        // Looked up before reading: a change in between is then found by the next call.
+        let now = match fs::metadata(&self.path) {
+            Ok(file) => Fingerprint { changed: file.modified().ok(), size: file.len(), inode: file.ino() },
+            Err(error) if error.kind() == ErrorKind::NotFound => Fingerprint::MISSING,
+            Err(source) => return Err(self.unusable(source)),
+        };
+        if *seen == Some(now) {
+            return Ok(None);
+        }
+        let saved = self.load()?;
+        *seen = Some(now);
+        Ok(Some(saved))
     }
 
     /// Save a new project. Its id comes from the name, with a number behind it if it is taken.
-    pub fn add(&self, _draft: Draft) -> Result<Project, StoreError> {
-        todo!("store")
+    pub fn add(&self, draft: Draft) -> Result<Project, StoreError> {
+        self.change(|saved| {
+            let draft = draft::check(draft, saved.projects.iter(), None)?;
+            let wanted = ProjectId::from_name(&draft.name);
+            let mut id = wanted.clone();
+            let mut number = 1;
+            while saved.projects.iter().any(|project| project.id == id) {
+                number += 1;
+                id = wanted.numbered(number);
+            }
+            let project = with_id(id, draft);
+            saved.projects.push(project.clone());
+            Ok(project)
+        })
     }
 
     /// Change a saved project. The id stays the same.
-    pub fn update(&self, _id: &ProjectId, _draft: Draft) -> Result<Project, StoreError> {
-        todo!("store")
+    pub fn update(&self, id: &ProjectId, draft: Draft) -> Result<Project, StoreError> {
+        self.change(|saved| {
+            let place = saved.place_of(id)?;
+            let old = saved.projects.remove(place);
+            let draft = draft::check(draft, saved.projects.iter(), Some(&old.dir))?;
+            let project = with_id(old.id, draft);
+            saved.projects.insert(place, project.clone());
+            Ok(project)
+        })
     }
 
     /// Remove a saved project and return it. The folder on disk is never touched.
-    pub fn remove(&self, _id: &ProjectId) -> Result<Project, StoreError> {
-        todo!("store")
+    pub fn remove(&self, id: &ProjectId) -> Result<Project, StoreError> {
+        self.change(|saved| {
+            let place = saved.place_of(id)?;
+            Ok(saved.projects.remove(place))
+        })
     }
 
     /// Change the settings.
-    pub fn set_settings(&self, _settings: Settings) -> Result<(), StoreError> {
-        todo!("store")
+    pub fn set_settings(&self, settings: Settings) -> Result<(), StoreError> {
+        self.change(|saved| {
+            saved.settings = settings;
+            Ok(())
+        })
     }
 
     /// Add names for ports. Names that are saved already stay as they are. Returns how many are new.
-    pub fn add_port_names(&self, _names: &BTreeMap<Port, String>) -> Result<usize, StoreError> {
-        todo!("store")
+    pub fn add_port_names(&self, names: &BTreeMap<Port, String>) -> Result<usize, StoreError> {
+        self.change(|saved| {
+            let before = saved.port_names.len();
+            for (port, name) in names {
+                if let Entry::Vacant(free) = saved.port_names.entry(*port) {
+                    free.insert(name.clone());
+                }
+            }
+            Ok(saved.port_names.len() - before)
+        })
     }
+
+    /// Change what the file holds now, not what this program read earlier. When `change` fails, or
+    /// leaves everything as it was, the file is not written.
+    fn change<T>(&self, change: impl FnOnce(&mut Saved) -> Result<T, StoreError>) -> Result<T, StoreError> {
+        let _lock = disk::lock(&self.path, Self::LOCK_WAIT)?;
+        let before = self.load()?;
+        let mut saved = before.clone();
+        let answer = change(&mut saved)?;
+        if saved != before {
+            let text = format::write(&saved).map_err(|error| self.unusable(io::Error::other(error)))?;
+            disk::replace(&self.path, &text)?;
+        }
+        Ok(answer)
+    }
+
+    fn unusable(&self, source: io::Error) -> StoreError {
+        StoreError::File { path: self.path.clone(), source }
+    }
+}
+
+impl Saved {
+    fn place_of(&self, id: &ProjectId) -> Result<usize, StoreError> {
+        let place = self.projects.iter().position(|project| project.id == *id);
+        place.ok_or_else(|| StoreError::Unknown(id.clone()))
+    }
+}
+
+fn with_id(id: ProjectId, draft: Draft) -> Project {
+    let Draft { name, dir, command, port, auto_sleep_minutes } = draft;
+    Project { id, name, dir, command, port, auto_sleep_minutes }
 }
 
 /// Tells whether the file changed.
@@ -158,4 +250,8 @@ pub struct Fingerprint {
     pub(crate) changed: Option<std::time::SystemTime>,
     pub(crate) size: u64,
     pub(crate) inode: u64,
+}
+
+impl Fingerprint {
+    const MISSING: Self = Self { changed: None, size: 0, inode: 0 };
 }
