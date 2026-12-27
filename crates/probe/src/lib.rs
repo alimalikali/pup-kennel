@@ -2,5 +2,7 @@
 //! programs and without root.
 
 mod files;
+mod net_files;
 mod processes;
+mod sock_diag;
 mod stat;
