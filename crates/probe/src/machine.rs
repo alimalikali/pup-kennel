@@ -60,7 +60,8 @@ impl MachineReader {
         let (cores, times) = processor_times(read_again(&self.stat, &mut self.text)?);
         machine.cores = cores;
         if let Some([busy, total]) = self.processor.growth(times, elapsed) {
-            machine.cpu = 100.0 * busy as f32 / total.max(1) as f32;
+            // The time without work can fall a little, and then the busy part is more than the whole.
+            machine.cpu = 100.0 * busy.min(total) as f32 / total.max(1) as f32;
         }
         (machine.memory, machine.swap) = memory(read_again(&self.memory, &mut self.text)?);
         let [cpu, memory, io] = self.pressure.each_ref().map(|file| {
@@ -196,8 +197,8 @@ fn waiting(text: &[u8]) -> f32 {
 /// what is really left for the user, as in `df`.
 fn disk_space(folder: &Path) -> Usage {
     let Ok(disk) = statvfs(folder) else { return Usage::default() };
-    let used = disk.f_blocks.saturating_sub(disk.f_bfree) * disk.f_frsize;
-    Usage { used, total: used + disk.f_bavail * disk.f_frsize }
+    let used = disk.f_blocks.saturating_sub(disk.f_bfree).saturating_mul(disk.f_frsize);
+    Usage { used, total: used.saturating_add(disk.f_bavail.saturating_mul(disk.f_frsize)) }
 }
 
 /// Name, and sectors read and written, from a line of `/proc/diskstats`.
@@ -300,6 +301,20 @@ mod tests {
         write_counters(&proc, 0);
         reader.refresh(&mut machine, Some(Duration::from_secs(1))).unwrap();
         assert_eq!((machine.cpu, machine.network), (0.0, Throughput::default()), "never negative");
+    }
+
+    #[test]
+    fn a_falling_counter_does_not_push_the_use_above_100_percent() {
+        let (proc, sys) = laptop();
+        let mut reader = MachineReader::new(proc.path(), sys.path(), "/".into()).unwrap();
+        let mut machine = Machine::default();
+        // The time spent waiting for the disk may fall, says the kernel's own documentation.
+        for (times, elapsed) in [("100 0 0 1000 50", None), ("200 0 0 1000 20", Some(Duration::from_secs(1)))]
+        {
+            fs::write(proc.path().join("stat"), format!("cpu  {times} 0 0 0\ncpu0 1 0 0 1\n")).unwrap();
+            reader.refresh(&mut machine, elapsed).unwrap();
+        }
+        assert_eq!(machine.cpu, 100.0);
     }
 
     #[test]

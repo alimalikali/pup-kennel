@@ -224,7 +224,9 @@ fn messages(mut datagram: &[u8], sequence: u32) -> impl Iterator<Item = (u16, Me
             let read = match u16_at(message, 4)? {
                 // Both carry an error number, below zero. 0 means that nothing went wrong.
                 kind @ (REFUSED | DONE) => match u32_at(body, 0).map_or(0, u32::cast_signed) {
-                    error if error < 0 => Message::Refused(Errno::from_raw_os_error(-error)),
+                    error if error < 0 => Message::Refused(
+                        Errno::try_from_raw_os_error(error.wrapping_neg()).unwrap_or(Errno::PROTO),
+                    ),
                     _ if kind == DONE => Message::Done,
                     _ => continue,
                 },
@@ -240,7 +242,7 @@ fn read_socket(body: &[u8]) -> Option<Socket> {
     const FIXED: usize = 72;
     let mut socket = Socket {
         id: SocketId { family: *body.first()?, raw: body.get(4..52)?.try_into().ok()? },
-        listens: 1 << *body.get(1)? == LISTENING,
+        listens: 1_u32.checked_shl(u32::from(*body.get(1)?)) == Some(LISTENING),
         unread: u32_at(body, 56)?,
         uid: u32_at(body, 64)?,
         inode: u32_at(body, 68)?,
@@ -365,6 +367,20 @@ mod tests {
         }
         assert_eq!(messages(&[0; 64], 0).count(), 0);
         assert_eq!(messages(&message(LIST, 0, 1, &[0; 71]), 1).count(), 0);
+    }
+
+    #[test]
+    fn nonsense_in_an_answer_does_no_harm() {
+        let refusal = |error: i32| message(REFUSED, 0, 1, &error.to_ne_bytes());
+        let good = [message(LIST, 2, 1, &listener(3000, 2, 77)), refusal(-2)].concat();
+        for at in 0..good.len() {
+            for value in [0, 1, 32, 127, 128, 255] {
+                let mut broken = good.clone();
+                broken[at] = value;
+                messages(&broken, 1).for_each(drop);
+            }
+        }
+        assert_eq!(messages(&refusal(i32::MIN), 1).next(), Some((0, Message::Refused(Errno::PROTO))));
     }
 
     #[test]
