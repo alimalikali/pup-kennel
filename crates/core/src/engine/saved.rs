@@ -14,14 +14,8 @@ impl SavedProjects {
 
     /// Look whether the file changed. When it can't be read, [`Self::last`] stays as it was.
     pub fn refresh(&mut self) -> Result<(), StoreError> {
-        match self.store.load_if_changed(&mut self.seen) {
-            Ok(Some(saved)) => self.last = saved,
-            Ok(None) => {}
-            Err(error) => {
-                // Read it again next time, so that a mistake is told for as long as it is there.
-                self.seen = None;
-                return Err(error);
-            }
+        if let Some(saved) = self.store.load_if_changed(&mut self.seen)? {
+            self.last = saved;
         }
         Ok(())
     }
