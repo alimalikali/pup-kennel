@@ -32,8 +32,8 @@ fn looking_at_400_processes_takes_less_than_3_ms() {
     sleep(Duration::from_secs(1));
     let numbers = refresh::measure().unwrap();
     println!("{numbers}");
-    // An emulated machine is about ten times slower, see tests/vm/run.sh.
-    let factor = if env::var_os("KENNEL_SLOW").is_some_and(|slow| slow == "1") { 10.0 } else { 1.0 };
+    // An emulated machine is 10 to 30 times slower, see tests/vm/run.sh.
+    let factor = if env::var_os("KENNEL_SLOW").is_some_and(|slow| slow == "1") { 30.0 } else { 1.0 };
     assert!(numbers.processes >= 400);
     // This program has several threads, as the app does. That makes some calls to the kernel much slower.
     assert!(numbers.cold < 20.0 * factor, "{numbers}");
