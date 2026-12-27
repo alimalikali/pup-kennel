@@ -217,8 +217,8 @@ With an icon in the panel, closing the window only hides it. Without one, or whe
 closing ends the app. The projects run on in both cases.
 
 Opening it again, by the icon or from the menu, brings it to the workspace in view. Cinnamon leaves a window on its own
-workspace and only marks it, so a window that is not in front after 250 ms closes and opens again. On Wayland no app
-can raise itself, so there it asks for attention.
+workspace and only marks it, so a window that is not in front after 250 ms closes and opens again, unless its folder
+dialog is open. On Wayland no app can raise itself, so there it asks for attention.
 
 The folder dialog is the desktop's own, through its portal. It hears which window it belongs to, so that it stays in
 front of it. On Wayland a window would have to ask for its name first, and Slint can't do that.
