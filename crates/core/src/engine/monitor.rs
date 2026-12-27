@@ -104,8 +104,6 @@ impl Monitor {
         let running: Vec<ProjectId> = units.iter().map(|unit| unit.project.clone()).collect();
         let before = std::mem::replace(&mut self.running, running);
         let ended: Vec<ProjectId> = before.into_iter().filter(|id| !self.running.contains(id)).collect();
-        // A new run makes the end of the last one unimportant.
-        self.past.failures.retain(|exit| !self.running.contains(&exit.project));
         let has_news = !ended.is_empty() || self.is_curious;
         // The second look learns what happened before the first one.
         self.is_curious = !self.has_looked;

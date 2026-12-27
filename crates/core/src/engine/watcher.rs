@@ -260,11 +260,10 @@ impl Watcher {
             if !free.contains(&unit.cgroup_id) {
                 self.idle.restart(&unit.project, now);
             } else if self.idle.time(&unit.project, now) >= *limit {
-                match self.supervisor.sleep(&unit.project) {
-                    Ok(()) => unit.frozen = true,
-                    // Whatever is in the way will not be gone in a moment.
-                    Err(_) => self.idle.restart(&unit.project, now),
-                }
+                unit.frozen = self.supervisor.sleep(&unit.project).is_ok();
+                // Whoever wakes it, even in the next moment, gets the whole time again. And when it can't
+                // sleep, whatever is in the way will not be gone soon.
+                self.idle.restart(&unit.project, now);
             }
         }
     }

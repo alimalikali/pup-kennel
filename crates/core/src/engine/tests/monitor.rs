@@ -250,7 +250,7 @@ mod sentence {
         looks.iter().map(&mut read).collect()
     }
 
-    use Topic::{Memory, Processor};
+    use Topic::{Heat, Memory, Processor};
 
     #[test]
     fn stays_until_a_more_serious_topic_came_first_twice() {
@@ -269,6 +269,16 @@ mod sentence {
         assert_eq!(
             topics(&[working.clone(), both.clone(), both.clone(), working, both.clone(), both.clone(), both]),
             [Processor, Processor, Processor, Processor, Processor, Processor, Memory]
+        );
+    }
+
+    #[test]
+    fn counts_the_looks_of_each_topic() {
+        let hot = |machine| Machine { temperature: Some(86.0), ..machine };
+        let (working, full) = (hot(busy(6.0, 90.0)), hot(busy(14.0, 5.0)));
+        assert_eq!(
+            topics(&[hot(busy(6.0, 5.0)), working.clone(), working, full.clone(), full.clone(), full]),
+            [Heat, Heat, Heat, Heat, Heat, Memory]
         );
     }
 

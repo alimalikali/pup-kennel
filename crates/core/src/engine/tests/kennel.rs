@@ -9,7 +9,7 @@ use crate::{
     engine::{CloseError, FindError, Ready, RemoveError, StartError, StartOptions, StopError},
     store::StoreError,
     testing::port,
-    traits::{Clock, Stop},
+    traits::{Clock, Stop, Supervisor},
 };
 
 const LONG: Duration = Duration::from_secs(30);
@@ -24,7 +24,7 @@ mod finding {
 
     fn find(typed: &str) -> Result<String, FindError> {
         let laptop = Laptop::new();
-        let names = ["Ledgerly", "Ledgerly API", "Portfolio", "کام", "PayrollX server"];
+        let names = ["Ledgerly", "Ledgerly API", "Portfolio", "کام", "PayrollX server", "Bot"];
         let projects = names.map(|name| laptop.project(name, "npm start", None));
         laptop.kennel(&projects).find(typed).map(|project| project.name)
     }
@@ -57,7 +57,7 @@ mod finding {
             problem("portfoloi"),
             "There is no project called \"portfoloi\". Did you mean \"Portfolio\"?"
         );
-        for typed in ["shop", "x", "", "   "] {
+        for typed in ["shop", "bx", "x", "", "   "] {
             assert!(matches!(find(typed), Err(FindError::Unknown { suggestion: None, .. })), "{typed:?}");
         }
     }
@@ -146,6 +146,23 @@ mod starting {
         start(&kennel, "ledgerly").unwrap();
         start(&kennel, "shop").unwrap();
         assert_eq!(laptop.changes(), ["start ledgerly", "ensure watcher", "start shop"]);
+    }
+
+    #[test]
+    fn tells_when_somebody_else_was_faster() {
+        let laptop = Laptop::new();
+        laptop.dev_server(700, "debate-lab", 3000);
+        laptop.linux.state().respawning.push(703);
+        laptop.linux.state().silent = true;
+        let ledgerly = laptop.project("Ledgerly", "npm run dev", 3000);
+        let kennel = laptop.kennel(std::slice::from_ref(&ledgerly));
+        // While this one waits for the port.
+        laptop.at(100, move |linux| {
+            linux.state().snapshot.listeners.clear();
+            linux.start(&ledgerly).unwrap();
+        });
+        let problem = kennel.start(&id("ledgerly"), TAKE).unwrap_err();
+        assert!(matches!(problem, StartError::AlreadyRunning(name) if name == "Ledgerly"));
     }
 
     #[test]

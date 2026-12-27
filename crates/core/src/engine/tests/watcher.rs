@@ -130,7 +130,8 @@ fn does_not_forget_a_visitor_when_the_project_does_not_wake_up_at_once() {
 fn looks_only_after_those_who_sleep() {
     let night = Night::with_a_sleeper();
     night.at(5_000, |linux| unit(linux, "ledgerly", |unit| unit.frozen = false));
-    night.at(7_000, |linux| linux.state().knocking = vec!["ledgerly".parse().unwrap()]).stop_at(9_000);
+    night.at(5_100, |linux| assert_eq!(linux.state().attended, []));
+    night.at(7_000, |linux| knock(linux, "ledgerly")).stop_at(9_000);
     night.watch().unwrap();
     assert_eq!(night.linux.calls(), [""; 0]);
     assert_eq!(night.asked("visited"), 100, "twenty times per second, until it woke up");
@@ -172,14 +173,12 @@ fn gives_memory_back_once_per_nap() {
 #[test]
 fn puts_a_project_to_sleep_after_its_minutes_and_wakes_it_again() {
     let night = Night::with(&[drowsy(ledgerly(), 10), portfolio()]);
-    night.expect(10 * MINUTE - 100, "ledgerly", false).expect(10 * MINUTE + 5_100, "ledgerly", true);
+    night.expect(10 * MINUTE - 10, "ledgerly", false).expect(10 * MINUTE + 10, "ledgerly", true);
     // Looked after from the first moment.
-    night.at(10 * MINUTE + 5_110, |linux| knock(linux, "ledgerly"));
-    night.at(10 * MINUTE + 5_190, |linux| {
-        assert!(!is_asleep(linux, "ledgerly"));
-        linux.state().knocking.clear();
-    });
-    night.expect(20 * MINUTE + 5_100, "ledgerly", false).expect(20 * MINUTE + 11_000, "ledgerly", true);
+    night.at(10 * MINUTE + 20, |linux| knock(linux, "ledgerly"));
+    night.expect(10 * MINUTE + 60, "ledgerly", false);
+    night.at(10 * MINUTE + 70, |linux| linux.state().knocking.clear());
+    night.expect(20 * MINUTE - 100, "ledgerly", false).expect(20 * MINUTE + 11_000, "ledgerly", true);
     night.expect(20 * MINUTE + 11_000, "portfolio", false).stop_at(21 * MINUTE);
     night.watch().unwrap();
 }
