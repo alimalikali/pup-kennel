@@ -17,7 +17,7 @@ use super::{
     eyes::{Eyes, Past},
 };
 use crate::{
-    Draft, Overview, Project, ProjectId, ProjectState, Snapshot, Unit,
+    Draft, Overview, Project, ProjectId, ProjectState, Snapshot, Stray, Unit,
     store::{ProjectStore, StoreError},
     traits::{Clock, Probe, Stop, Supervisor, SupervisorError, Terminator},
 };
@@ -110,7 +110,7 @@ impl Kennel {
             return Ok(self.stop_unit(id, how)?);
         }
         let processes = self.look(|snapshot, overview| {
-            let own = |stray: &crate::Stray| stray.saved_as.as_ref() == Some(id);
+            let own = |stray: &Stray| stray.saved_as.as_ref() == Some(id);
             let stray = overview.strays.into_iter().find(own)?;
             Some(self.spare_own_line(snapshot, stray.processes))
         })?;
@@ -158,7 +158,7 @@ impl Kennel {
         self.supervisor.wake(id).map_err(|problem| self.or_not_running(id, problem))
     }
 
-    /// Remove a project from the list. Refuses with [`StopError`] text when it still runs.
+    /// Remove a project from the list and forget what it printed. Refuses while Kennel runs it.
     pub fn remove(&self, id: &ProjectId) -> Result<Project, RemoveError> {
         if self.unit(id)?.is_some() {
             return Err(RemoveError::StillRunning(self.project(id)?.name));
