@@ -164,9 +164,11 @@ mod visitors {
         assert_eq!(laptop.asked("visitors"), 0);
 
         laptop.dev_server(700, "debate-lab", 3001);
-        for _ in 0..12 {
-            monitor.look().unwrap();
+        monitor.look().unwrap();
+        assert_eq!(laptop.asked("visitors"), 0, "it has a terminal, so nobody needs to know yet");
+        for _ in 0..11 {
             laptop.pass(1_000);
+            monitor.look().unwrap();
         }
         assert_eq!(laptop.asked("visitors"), 3, "after 1, 6 and 11 seconds");
     }
@@ -193,6 +195,30 @@ mod visitors {
         assert!(monitor.look().unwrap().strays[0].left_running);
         laptop.pass(5_100);
         assert!(!monitor.look().unwrap().strays[0].left_running);
+    }
+
+    /// Whoever stops everything that was left running looks only once.
+    #[test]
+    fn are_counted_before_a_dev_server_is_called_left_running() {
+        let laptop = Laptop::new();
+        laptop.dev_server(700, "debate-lab", 3001);
+        orphan(&laptop);
+        laptop.linux.state().visitors.insert(port(3001), 1);
+        assert!(!laptop.stray().left_running, "somebody is connected");
+        laptop.linux.state().visitors.clear();
+        assert!(laptop.stray().left_running);
+
+        // Nobody knows who is connected, so somebody may be.
+        laptop.linux.state().failing.insert("visitors".to_owned(), 1);
+        assert!(!laptop.stray().left_running);
+
+        // The last count was a moment ago and knows nothing of a new port.
+        let mut monitor = laptop.monitor(&[]);
+        assert!(monitor.look().unwrap().strays[0].left_running);
+        laptop.pass(1_000);
+        laptop.linux.listen(703, 3002);
+        laptop.linux.state().visitors.insert(port(3002), 1);
+        assert!(!monitor.look().unwrap().strays[0].left_running, "somebody is connected to the new port");
     }
 }
 

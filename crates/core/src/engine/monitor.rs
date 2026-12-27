@@ -6,7 +6,7 @@ use super::{
     steady::Steady,
 };
 use crate::{
-    Overview, Port, ProjectId, Unit, rules,
+    Overview, Port, ProjectId, Stray, Unit, rules,
     store::{ProjectStore, StoreError},
     traits::{Clock, Probe, ProbeError, Supervisor, SupervisorError, SystemClock},
 };
@@ -79,9 +79,10 @@ impl Monitor {
     /// Look at everything and put it together.
     ///
     /// The first look must be fast, because the window waits for it: it does not ask systemd why
-    /// projects failed and does not count visitors. Rates such as processor use are 0 in it.
-    /// Later looks ask systemd only after a project's processes vanished, and count visitors only
-    /// while there are dev servers outside Kennel, at most every five seconds.
+    /// projects failed. Rates such as processor use are 0 in it. Later looks ask systemd only after a
+    /// project's processes vanished, and count visitors only while there are dev servers outside
+    /// Kennel, at most every five seconds. No look calls a dev server left running before its
+    /// visitors were counted.
     pub fn look(&mut self) -> Result<Overview, LookError> {
         let now = self.clock.now();
         self.eyes.refresh(now)?;
@@ -89,9 +90,21 @@ impl Monitor {
         self.saved.refresh()?;
         self.past.processor.look(units.iter(), now);
         self.learn_how_projects_ended(&units);
-        self.count_visitors(now);
+        if self.stray_ports.is_empty() {
+            self.past.visitors.clear();
+        } else if self.visitors_at.is_none_or(|then| now.saturating_sub(then) >= VISITORS_AFTER) {
+            self.count_visitors(now);
+        }
         let mut overview = self.eyes.assemble(self.saved.last(), &units, &self.past);
         self.stray_ports = overview.strays.iter().flat_map(|stray| &stray.ports).copied().collect();
+        // Somebody may stop what this look calls left running, so it must not be a guess.
+        let is_guess = |stray: &Stray| {
+            stray.left_running && stray.ports.iter().any(|port| !self.past.visitors.contains_key(port))
+        };
+        if overview.strays.iter().any(is_guess) {
+            self.count_visitors(now);
+            overview = self.eyes.assemble(self.saved.last(), &units, &self.past);
+        }
         let sentences = rules::sentences(&overview.machine, &overview.groups, &overview.strays);
         if let Some(sentence) = self.sentence.choose(sentences) {
             overview.headline = sentence;
@@ -120,16 +133,16 @@ impl Monitor {
         }
     }
 
+    /// Count who is connected to the dev servers outside Kennel.
     fn count_visitors(&mut self, now: Duration) {
-        if self.stray_ports.is_empty() {
-            self.past.visitors.clear();
-            return;
-        }
-        if self.visitors_at.is_none_or(|then| now.saturating_sub(then) >= VISITORS_AFTER) {
-            self.visitors_at = Some(now);
-            // Without an answer, the last count is better than none.
-            if let Ok(visitors) = self.eyes.probe.visitors(&self.stray_ports) {
-                self.past.visitors = visitors;
+        self.visitors_at = Some(now);
+        match self.eyes.probe.visitors(&self.stray_ports) {
+            Ok(visitors) => self.past.visitors = visitors,
+            // The last count is better than none. Where there is none, somebody may be connected.
+            Err(_) => {
+                for &port in &self.stray_ports {
+                    self.past.visitors.entry(port).or_insert(1);
+                }
             }
         }
     }
