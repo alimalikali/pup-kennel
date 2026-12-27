@@ -10,6 +10,10 @@ publish.workspace = true
 
 [dependencies]
 kennel-core.workspace = true
+rustix = { workspace = true, features = ["fs", "net", "param", "process", "time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

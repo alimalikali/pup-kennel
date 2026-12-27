@@ -103,6 +103,8 @@ name = "kennel-probe"
 version = "0.1.0"
 dependencies = [
  "kennel-core",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]
