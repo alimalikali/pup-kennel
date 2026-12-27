@@ -131,6 +131,21 @@ mod failures {
     }
 
     #[test]
+    fn between_two_looks_are_found_when_somebody_knows_of_them() {
+        let laptop = Laptop::new();
+        let mut monitor = laptop.monitor(&[laptop.project("Ledgerly", "npm run dev", 3000)]);
+        monitor.look().unwrap();
+        monitor.look().unwrap();
+        laptop.fail("ledgerly", 1);
+        assert_eq!(state(&monitor.look().unwrap()), &ProjectState::Off, "asking every time is slow");
+        monitor.expect_failure();
+        assert_eq!(state(&monitor.look().unwrap()), &ProjectState::Failed(ExitReason::Code(1)));
+        let asked = laptop.asked("failures");
+        monitor.look().unwrap();
+        assert_eq!(laptop.asked("failures"), asked);
+    }
+
+    #[test]
     fn are_no_reason_to_see_nothing_when_systemd_is_silent() {
         let (laptop, _, mut monitor) = Laptop::with_ledgerly();
         laptop.linux.state().failing.insert("failures".to_owned(), 9);

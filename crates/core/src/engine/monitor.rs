@@ -112,6 +112,12 @@ impl Monitor {
         Ok(overview)
     }
 
+    /// Say that a project failed to start. The next look asks systemd about it: it may have started and ended
+    /// between two looks, so that none of them saw it run.
+    pub fn expect_failure(&mut self) {
+        self.is_curious = true;
+    }
+
     /// Ask systemd only when there may be news, because that is slow.
     fn learn_how_projects_ended(&mut self, units: &[Unit]) {
         let running: Vec<ProjectId> = units.iter().map(|unit| unit.project.clone()).collect();
