@@ -69,6 +69,10 @@ checks who holds that port, because many dev servers quietly take the next free 
 Stopping the whole cgroup matters: killing only the process on the port left 4 of 5 processes of an
 `npm run dev` behind. "Force stop" sends SIGKILL at once.
 
+Containers run outside the unit and go on when the program that started them is forced to end. So a `docker` or
+`docker compose` in the unit gets SIGTERM before all others and has up to 35 seconds to stop its containers, also
+at a forced stop. Docker needs 10 seconds for each container that does not answer.
+
 **States.**
 
 | State | When |

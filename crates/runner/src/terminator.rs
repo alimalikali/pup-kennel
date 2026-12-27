@@ -50,6 +50,19 @@ impl Terminator for PidfdTerminator {
     }
 }
 
+/// Ask processes to end, and give them this much time. Forces nobody.
+pub fn ask(targets: &[ProcessKey], patience: Duration) -> Result<(), TerminateError> {
+    let family = family();
+    let mut left = Vec::with_capacity(targets.len());
+    for key in targets {
+        left.extend(Target::open(*key, &family)?);
+    }
+    for target in &left {
+        target.send(Signal::TERM)?;
+    }
+    wait(&mut left, patience)
+}
+
 /// A process that is still there and may be ended.
 struct Target {
     pid: u32,

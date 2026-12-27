@@ -19,15 +19,19 @@ use crate::{
     attendance::{Attendance, Turn},
     bus::{Bus, Refusal},
     cgroup::{Cgroups, Rest},
+    containers,
     environment::ShellQuestion,
     log::Logs,
-    memory, names, shell, unit,
+    memory, names, shell, terminator, unit,
 };
 
 /// Longer than the longest time that systemd gives a project before it forces it, see [`unit`].
 const GENTLY: Duration = Duration::from_secs(25);
 /// How long a forced project may take to vanish. Only a broken disk makes it longer.
 const FORCED: Duration = Duration::from_secs(5);
+/// How long containers may take to end. Docker forces each of them after ten seconds, one after the other
+/// when one needs the other.
+const CONTAINERS: Duration = Duration::from_secs(35);
 /// How long to wait for something that needs milliseconds, unless the laptop is very busy.
 const MOMENT: Duration = Duration::from_secs(5);
 /// How long a watcher may take from its start until it watches.
@@ -90,6 +94,20 @@ impl SystemdSupervisor {
     fn has_ended(&self, bus: &Bus, project: &ProjectId) -> Result<bool, SupervisorError> {
         let seen = bus.has_ended(&names::unit_of(project));
         Ok(seen.map_err(|refusal| explain(refusal, "stop", project))? && !self.runs(project)?)
+    }
+
+    /// Let Docker or Podman stop the containers of a project. They would go on when the program that started
+    /// them is forced to end, and systemd does that too early.
+    fn stop_containers(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        let pids = self.cgroups.pids(&names::unit_of(project)).map_err(|error| self.unreadable(error))?;
+        let clients = containers::clients(&pids);
+        if !clients.is_empty() {
+            // A sleeping program can't stop anything.
+            let _ = self.wake(project);
+            // Whoever can't be asked is stopped with the rest of the project.
+            let _ = terminator::ask(&clients, CONTAINERS);
+        }
+        Ok(())
     }
 
     fn unreadable(&self, source: io::Error) -> SupervisorError {
@@ -229,6 +247,7 @@ impl Supervisor for SystemdSupervisor {
             // A sleeping project can't tidy up, and newer versions of systemd refuse to stop one.
             let _ = self.wake(project);
         }
+        self.stop_containers(project)?;
         let start = Instant::now();
         let (limit, asked) = match how {
             Stop::Gently => (GENTLY, bus.stop(&unit, GENTLY)),
