@@ -16,6 +16,7 @@ path = "src/main.rs"
 kennel-core.workspace = true
 kennel-probe.workspace = true
 kennel-runner.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -248,14 +248,31 @@ mod tests {
         windows.into_iter().for_each(Window::close);
     }
 
-    #[test]
-    fn a_stuck_window_does_not_keep_others_from_opening() {
-        let folder = TempDir::new().unwrap();
+    /// Holds the place of the first window without listening.
+    fn silent_window(folder: &TempDir) -> File {
         let runtime = paths(folder.path()).runtime;
         fs::create_dir(&runtime).unwrap();
         let lock = File::create(runtime.join("window.lock")).unwrap();
         lock.try_lock().unwrap();
-        let _never_answers = UnixListener::bind(runtime.join("window.sock")).unwrap();
+        lock
+    }
+
+    #[test]
+    fn a_window_that_is_just_closing_makes_room() {
+        let folder = TempDir::new().unwrap();
+        let closing = silent_window(&folder);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(closing);
+        });
+        assert!(matches!(claim(&paths(folder.path()), || {}), Ok(Claim::First(_))));
+    }
+
+    #[test]
+    fn a_stuck_window_does_not_keep_others_from_opening() {
+        let folder = TempDir::new().unwrap();
+        let _stuck = silent_window(&folder);
+        let _never_answers = UnixListener::bind(socket(&folder)).unwrap();
         assert!(claim(&paths(folder.path()), || {}).is_err());
     }
 
