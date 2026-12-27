@@ -81,7 +81,8 @@ fn close(
     }
 }
 
-fn not_closed(problem: CloseError, yes: bool) -> Failure {
+/// Why a port is still in use, and what to do about it.
+pub fn not_closed(problem: CloseError, yes: bool) -> Failure {
     match problem {
         // Whoever said yes already gets this only for what the command itself runs in.
         CloseError::NotADevServer { port, holder } if yes => Failure::new(

@@ -151,6 +151,34 @@ fn works_without_systemd_as_far_as_that_goes() {
 }
 
 #[test]
+fn opens_the_window_that_came_with_it() {
+    let desk = Desk::new();
+    let folder = desk.home().join("bin");
+    // Other processes write the programs, because Linux starts none that is still open for writing.
+    let shell = |script: &str| {
+        let status = desk.command("sh").args(["-c", script, KENNEL]).arg(&folder).status();
+        assert!(status.unwrap().success());
+    };
+    shell("mkdir \"$1\" && cp \"$0\" \"$1/kennel\"");
+    let window = || {
+        Answer::from(desk.command(folder.join("kennel").to_str().unwrap()).arg("window").output().unwrap())
+    };
+    let missing = window();
+    assert_eq!(missing.code, Some(1));
+    assert_eq!(missing.err, "The window is not installed: there is no program pup-kennel\n");
+
+    shell("cd \"$1\" && echo '#!/bin/sh\ntouch ~/opened' > pup-kennel && chmod +x pup-kennel");
+    let opened = window();
+    assert_eq!((opened.code, opened.err.as_str()), (Some(0), ""));
+    assert!(desk.home().join("opened").exists());
+
+    shell("cd \"$1\" && echo '#!/bin/sh\nexit 1' > pup-kennel");
+    let broken = window();
+    assert_eq!(broken.code, Some(1));
+    assert_eq!(broken.err, "The window did not open. It needs a desktop, and this terminal has none\n");
+}
+
+#[test]
 fn completions_need_no_session() {
     for shell in ["bash", "zsh", "fish"] {
         let output = Command::new(KENNEL).args(["completions", shell]).env_clear().output().unwrap();

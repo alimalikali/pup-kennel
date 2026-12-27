@@ -11,7 +11,7 @@ use kennel_core::{
     words::{self, one_line},
 };
 
-use super::find;
+use super::{find, stop::not_closed};
 use crate::{
     exit::{Exit, Failure},
     output::page::Page,
@@ -86,6 +86,11 @@ pub fn until_ready(
 
 /// Why it did not start, and what to do about it.
 pub fn not_started(problem: StartError, project: &Project) -> Failure {
+    let problem = match problem {
+        // Whoever takes the port has decided already.
+        StartError::Close(problem) => return not_closed(problem, true),
+        problem => problem,
+    };
     let next = match &problem {
         StartError::PortTaken { holder, .. } => match &holder.kind {
             HolderKind::System { stop_command: Some(command) } => {
