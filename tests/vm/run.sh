@@ -40,7 +40,8 @@ fi
 slow=1 accel=tcg,thread=multi cpu=max
 if [ -w /dev/kvm ]; then slow=0 accel=kvm cpu=host; fi
 
-arguments=$(printf ' %q' "$@")
+arguments=
+if [ $# -gt 0 ]; then arguments=$(printf ' %q' "$@"); fi
 cat > "$work/inside.sh" <<INSIDE
 #!/bin/bash
 # Runs as root at the end of the first boot.

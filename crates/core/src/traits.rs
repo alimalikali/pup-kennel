@@ -78,6 +78,12 @@ pub trait Supervisor: Send + Sync {
     /// The file that holds a project's output.
     fn log_path(&self, project: &ProjectId) -> PathBuf;
 
+    /// Cut a project's log when it has grown over 10 MB, also while the project writes to it.
+    fn trim_log(&self, project: &ProjectId) -> Result<(), SupervisorError> {
+        let _ = project;
+        Ok(())
+    }
+
     /// Remove what was kept for a project that is not saved any more, such as its log.
     fn forget(&self, project: &ProjectId) -> Result<(), SupervisorError>;
 }
