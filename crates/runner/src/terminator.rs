@@ -1,7 +1,7 @@
 //! Ends processes that Kennel did not start.
 
 use std::{
-    fs, io,
+    io,
     os::fd::OwnedFd,
     time::{Duration, Instant},
 };
@@ -15,6 +15,8 @@ use rustix::{
     io::Errno,
     process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal, test_kill_process},
 };
+
+use crate::stat::Stat;
 
 /// How long a process may take to vanish after it was forced. The kernel needs much less, unless a
 /// broken disk holds the process.
@@ -67,7 +69,7 @@ impl Target {
         };
         // The order matters: the handle is open, so if the start time is right now, the handle can
         // only be for the process we want.
-        if Stat::read(key.pid).map(|stat| stat.start_ticks) != Some(key.start_ticks) {
+        if Stat::read(key.pid).map(|stat| stat.key) != Some(key) {
             return Ok(None);
         }
         match test_kill_process(pid) {
@@ -130,29 +132,11 @@ fn family() -> Vec<u32> {
     family
 }
 
-/// Two numbers from the kernel's line about a process.
-struct Stat {
-    parent: u32,
-    start_ticks: u64,
-}
-
-impl Stat {
-    /// `None` when the process is gone.
-    fn read(pid: u32) -> Option<Self> {
-        let line = fs::read(format!("/proc/{pid}/stat")).ok()?;
-        // The second field is the name in brackets. It may hold spaces and brackets of its own.
-        let behind_name = line.iter().rposition(|byte| *byte == b')')?;
-        let mut fields = std::str::from_utf8(line.get(behind_name + 1..)?).ok()?.split_ascii_whitespace();
-        let parent = fields.nth(1)?.parse().ok()?;
-        let start_ticks = fields.nth(17)?.parse().ok()?;
-        Some(Self { parent, start_ticks })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
         ffi::OsStr,
+        fs,
         io::{BufRead, BufReader},
         os::unix::ffi::OsStrExt,
         process::{Child, Command, Stdio},
