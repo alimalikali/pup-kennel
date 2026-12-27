@@ -166,7 +166,7 @@ fn processor_times(text: &[u8]) -> (u16, [u64; 2]) {
 }
 
 /// Memory and swap from `/proc/meminfo`.
-fn memory(text: &[u8]) -> (Usage, Usage) {
+pub fn memory(text: &[u8]) -> (Usage, Usage) {
     let value = |name: &[u8]| {
         let rest = lines(text).find_map(|line| line.strip_prefix(name)?.strip_prefix(b":"))?;
         Some(number(rest.trim_ascii_start()) * 1024)

@@ -3,6 +3,7 @@
 
 mod agent;
 mod cgroups;
+mod checks;
 mod details;
 mod files;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod stat;
 mod ticks;
 mod visits;
 
+pub use checks::checks;
 pub use probe::KernelProbe;
 pub use visits::KernelVisitSensor;
 
