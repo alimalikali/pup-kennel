@@ -201,9 +201,18 @@ impl Supervisor for SystemdSupervisor {
                 }
                 Err(Refusal::Exists) if start.elapsed() < MOMENT => thread::sleep(PAUSE),
                 Err(Refusal::Result(result)) => {
-                    let code = bus.service::<i32>(&unit, "ExecMainStatus").unwrap_or_default();
+                    let end = reason(&bus, &unit);
+                    if end.as_ref().is_ok_and(has_run) {
+                        // A command with a typing mistake ends at once, and systemd may see the end
+                        // before the start. It did start, and `failures` tells how it ended.
+                        return Ok(());
+                    }
                     let _ = bus.reset(&unit);
-                    return Err(refused(format!("the command did not start ({result}, code {code})")));
+                    let why = match end {
+                        Ok(ExitReason::Code(code)) => format!("{result}, code {code}"),
+                        _ => result,
+                    };
+                    return Err(refused(format!("the command did not start ({why})")));
                 }
                 Err(refusal) => return Err(explain(refusal, "start", id)),
             }
@@ -340,6 +349,16 @@ fn reason(bus: &Bus, unit: &str) -> Result<ExitReason, Refusal> {
     })
 }
 
+/// Whether a run that ended this way had begun. systemd uses the codes from 200 on for what goes wrong
+/// before the command, such as a folder that it can't enter.
+fn has_run(end: &ExitReason) -> bool {
+    match end {
+        ExitReason::Code(code) => !(200..250).contains(code),
+        ExitReason::Signal(_) | ExitReason::OutOfMemory => true,
+        ExitReason::Other(_) => false,
+    }
+}
+
 /// The folder as systemd takes it, if a program can run in it.
 fn usable_folder(dir: &Path) -> io::Result<PathBuf> {
     if !fs::metadata(dir)?.is_dir() {
@@ -379,5 +398,18 @@ fn unavailable(refusal: Refusal) -> SupervisorError {
     match refusal {
         Refusal::Unreachable(error) => SupervisorError::Unavailable(Box::new(error)),
         refusal => SupervisorError::Unavailable(refusal.to_string().into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_that_ended_at_once_did_run() {
+        assert!(has_run(&ExitReason::Code(127)));
+        assert!(has_run(&ExitReason::Signal(11)));
+        assert!(!has_run(&ExitReason::Code(203)), "systemd could not run the shell");
+        assert!(!has_run(&ExitReason::Other("systemd ended it (timeout)".into())));
     }
 }

@@ -10,7 +10,7 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Child, Command, ExitCode},
     sync::atomic::{AtomicU32, Ordering},
     thread,
     time::{Duration, Instant},
@@ -77,7 +77,7 @@ const PARTS: &[Part] = &[
     ("failures", tells_how_a_run_ended),
     ("start", says_why_a_start_failed),
     ("sleep", sleeps_and_wakes),
-    ("busy", forces_on_a_busy_laptop),
+    ("busy", copes_with_a_busy_laptop),
     ("watcher", nothing_sleeps_unattended),
     ("reload", survives_a_reload),
     ("memory", gives_memory_back),
@@ -416,12 +416,51 @@ fn sleeps_and_wakes(desk: &Desk) {
     check(both, format!("what does not run can't sleep or wake: {nobody:?}"));
 }
 
-/// When the processor is busy, forced processes take a while to end. systemd may never answer a request
-/// about a project that ends at that moment.
-fn forces_on_a_busy_laptop(desk: &Desk) {
-    // This work ends with this program, whatever happens here.
-    let work = ["-c", "0", "sh", "-c", "while kill -0 $PPID; do :; done"];
-    let mut work = [(); 4].map(|()| Command::new("taskset").args(work).spawn().unwrap());
+/// Keeps processors busy until it is dropped.
+struct Work(Vec<Child>);
+
+impl Work {
+    /// `cores` is a list as `taskset` takes it.
+    fn on(cores: &str, how_many: usize) -> Self {
+        // It ends with this program, whatever happens here.
+        let work = ["-c", cores, "sh", "-c", "while kill -0 $PPID; do :; done"];
+        Self((0..how_many).map(|_| Command::new("taskset").args(work).spawn().unwrap()).collect())
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn copes_with_a_busy_laptop(desk: &Desk) {
+    tells_how_a_short_run_ended(desk);
+    forces_what_ends_slowly(desk);
+}
+
+/// A command with a typing mistake ends at once, and systemd may see its end before its start.
+fn tells_how_a_short_run_ended(desk: &Desk) {
+    let cores = thread::available_parallelism().unwrap().get();
+    let work = Work::on(&format!("0-{}", cores - 1), 3 * cores);
+    let mut ends = Vec::new();
+    for _ in 0..8 {
+        let id = desk.start("typo", "exit 7");
+        ends.push(desk.end(&id));
+    }
+    drop(work);
+    let same = ends.iter().all(|end| *end == Some(ExitReason::Code(7)));
+    check(same, format!("the code of a very short run is told: {ends:?}"));
+    desk.supervisor.forget(&"typo".parse().unwrap()).unwrap();
+}
+
+/// Forced processes take a while to end. systemd may never answer a request about a project that ends at
+/// that moment.
+fn forces_what_ends_slowly(desk: &Desk) {
+    let work = Work::on("0", 4);
     let command = "exec taskset -c 0 chrt --idle 0 sh -c 'sleep 1000 & sleep 1000 & wait'";
     let mut slowest = Duration::ZERO;
     for _ in 0..5 {
@@ -452,10 +491,7 @@ fn forces_on_a_busy_laptop(desk: &Desk) {
         let call = if wakes { "wake" } else { "sleep" };
         check_quick(fine, slowest, format!("and {call} meanwhile takes at most {slowest:?}: {answers:?}"));
     }
-    for child in &mut work {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
+    drop(work);
 }
 
 /// The process of the watcher, as systemd knows it.
