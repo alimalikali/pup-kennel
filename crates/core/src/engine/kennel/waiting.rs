@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Many dev servers take the next free port when theirs is taken. Some open a port for something else
-/// first, so another port counts only when nothing came after it for this time.
+/// first, so another port counts only when nothing came after it for this time, and nobody was busy.
 const OTHER_PORT_AFTER: Duration = Duration::from_millis(1500);
 /// A project without a saved port that ran for this time does not need one.
 const WITHOUT_PORT_AFTER: Duration = Duration::from_secs(3);
@@ -29,7 +29,8 @@ impl Kennel {
         let start = self.clock.now();
         let mut seen: Option<(u64, Duration)> = None;
         let mut ports: Vec<Port> = Vec::new();
-        let mut came_at = start;
+        let mut calm_since = start;
+        let mut work = (0, start);
         loop {
             let now = self.clock.now();
             let passed = now.saturating_sub(start);
@@ -45,12 +46,21 @@ impl Kennel {
                     ports.filter(|&port| is_for_visitors(port, project.port)).collect()
                 })?;
                 if open != ports {
-                    (ports, came_at) = (open, now);
+                    (ports, calm_since) = (open, now);
                 }
+            }
+            let time = now.saturating_sub(work.1);
+            if time >= LOOK_AFTER {
+                if is_busy(unit.cpu_usec.saturating_sub(work.0), time) {
+                    calm_since = now;
+                }
+                work = (unit.cpu_usec, now);
             }
             match (project.port, ports.first()) {
                 (Some(saved), _) if ports.contains(&saved) => return Ok(Ready::On(saved)),
-                (Some(_), Some(&other)) if now.saturating_sub(came_at) >= OTHER_PORT_AFTER => {
+                (Some(_), Some(&other))
+                    if now.saturating_sub(calm_since) >= OTHER_PORT_AFTER || passed >= at_most =>
+                {
                     return Ok(Ready::On(other));
                 }
                 (None, Some(&first)) => return Ok(Ready::On(first)),
@@ -107,4 +117,10 @@ impl Kennel {
         eyes.refresh(self.clock.now())?;
         Ok(read(&*eyes.probe))
     }
+}
+
+/// Whether a project worked so much in this time that one of its servers may still be building. One that
+/// waits for visitors uses far less than a fifth of a core.
+fn is_busy(cpu_usec: u64, time: Duration) -> bool {
+    Duration::from_micros(cpu_usec) >= time / 5
 }

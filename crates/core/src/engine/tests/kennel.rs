@@ -237,6 +237,28 @@ mod waiting {
     }
 
     #[test]
+    fn as_long_as_another_server_of_the_project_still_builds() {
+        let (laptop, kennel) = quiet(3000);
+        laptop.at(200, |linux| listen(linux, 4000)).at(5_000, |linux| listen(linux, 3000));
+        for moment in (300..5_000).step_by(100) {
+            laptop.at(moment, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 90_000));
+        }
+        assert_eq!(
+            wait(&kennel).unwrap(),
+            Ready::On(port(3000)),
+            "the quick one is not the one people visit"
+        );
+
+        let (laptop, kennel) = quiet(3000);
+        laptop.at(200, |linux| listen(linux, 4000));
+        for moment in (300..=60_000).step_by(100) {
+            laptop.at(moment, |linux| unit(linux, "ledgerly", |unit| unit.cpu_usec += 90_000));
+        }
+        assert_eq!(kennel.wait_until_ready(&id("ledgerly"), LONG).unwrap(), Ready::On(port(4000)), "at last");
+        assert_eq!(laptop.clock.now(), LONG);
+    }
+
+    #[test]
     fn not_for_the_port_of_a_debugger() {
         for saved in [Some(3000), None] {
             let (laptop, kennel) = quiet(saved);
