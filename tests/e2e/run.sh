@@ -36,6 +36,9 @@ checks=0
 failed=0
 skipped=0
 outsiders=()
+# How many times longer something may take. An emulated machine needs seconds for what takes milliseconds elsewhere.
+slowness=1
+[ "${KENNEL_SLOW:-0}" = 0 ] || slowness=5
 
 cleanup() {
   for unit in $(systemctl --user list-units --plain --no-legend 'kennel-e2e-*' | cut -d ' ' -f 1); do
@@ -47,10 +50,19 @@ cleanup() {
 trap cleanup EXIT
 
 # Run kennel and keep what it says in $out and $err, its exit code in $code and its time in $ms.
-k() {
+k() { keep kennel "$@"; }
+
+# The same, but Ctrl+C is pressed after some seconds. k_until_ctrl_c <seconds> <arguments for kennel>
+k_until_ctrl_c() {
+  local seconds=$1
+  shift
+  keep timeout --preserve-status --signal=INT "$seconds" kennel "$@"
+}
+
+keep() {
   local begin
   begin=$(now)
-  kennel "$@" >"$work/out" 2>"$work/err" </dev/null
+  "$@" >"$work/out" 2>"$work/err" </dev/null
   code=$?
   ms=$(($(now) - begin))
   out=$(<"$work/out")
@@ -75,7 +87,7 @@ check() {
 # in_time <what should be quick> <milliseconds it took> <the limit>
 # An emulated machine can't be that quick. There the time is shown, but neither judged nor counted.
 in_time() {
-  if [ "${KENNEL_SLOW:-0}" = 1 ]; then
+  if [ $slowness -gt 1 ]; then
     skipped=$((skipped + 1))
     echo "skip  $1 ($2 ms): not judged, this machine is emulated"
   else
@@ -147,9 +159,9 @@ k start e2e
 check "it does not start twice" '[[ $code = 1 && $err = *"already running"* ]]'
 k logs e2e-web
 check "its output has no colours and no old progress" '[[ $out = "ready in 12 ms${nl}building 100%"* ]]'
-(sleep 0.7; page "$web" followed >/dev/null) &
-following=$(timeout --preserve-status --signal=INT 2 kennel logs --follow -n 0 e2e-web; echo "code $?")
-check "its output can be followed until Ctrl+C" '[[ $following = "visit to /followed${nl}code 130" ]]'
+(sleep $slowness; page "$web" followed >/dev/null) &
+k_until_ctrl_c $((2 * slowness)) logs --follow -n 0 e2e-web
+check "its output can be followed until Ctrl+C" '[[ $code = 130 && $out = "visit to /followed" ]]'
 
 ## Sleeping
 k sleep e2e-web
@@ -214,14 +226,14 @@ k stop e2e-stubborn --now
 check "force ends a project that does not want to ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && [ $ms -lt 4000 ]'
 k start e2e-stubborn
 k stop ":$stubborn"
-check "asking ends it, too, after 5 seconds ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && [ $ms -ge 4900 ] && [ $ms -lt 9000 ]'
+check "asking ends it, too, after 5 seconds ($ms ms)" '[ $code = 0 ] && ! is_open $stubborn && [ $ms -ge 4900 ] && [ $ms -lt $((5000 + 4000 * slowness)) ]'
 
 k start e2e-web --no-wait
 check "a start without waiting returns at once" '[[ $code = 0 && $out = "Started e2e-web" ]]'
 eventually 20 "is_open $web"
 k add "$(folder e2e-slow)" --name e2e-slow --command "sleep 60" --port "$(free_port)"
-said=$(timeout --preserve-status --signal=INT 3 kennel start e2e-slow 2>&1; echo "code $?")
-check "Ctrl+C ends only the wait for a start, and says so" '[[ $said = *"run: kennel stop e2e-slow${nl}code 130" && $(state e2e-slow) = starting ]]'
+k_until_ctrl_c $((3 * slowness)) start e2e-slow
+check "Ctrl+C ends only the wait for a start, and says so" '[[ $code = 130 && $err = *"run: kennel stop e2e-slow" && $(state e2e-slow) = starting ]]'
 k stop e2e-slow
 k stop e2e-web e2e-stubborn "$web" nobody
 check "several are stopped, and each problem is said" '[[ $code = 1 && $out = "Stopped e2e-web" && $err = *"\"e2e-stubborn\" is not running"*"port $web"*"\"nobody\""* ]]'
@@ -333,7 +345,7 @@ in_time "the list takes less than 30 ms" $best 30
 ## Automatic sleep, and what was left running
 k edit e2e-web --auto-sleep 1
 k start e2e-web
-check "a project falls asleep by itself after a minute" 'eventually 80 "[ \$(state e2e-web) = asleep ]"'
+check "a project falls asleep by itself after a minute" 'eventually $((75 + 5 * slowness)) "[ \$(state e2e-web) = asleep ]"'
 sleep 2
 check "a visit wakes it again" '[ "$(page $web)" = "hello from bashrc" ]'
 k stop e2e-web
