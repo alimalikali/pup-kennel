@@ -1,0 +1,56 @@
+//! Puts the parts together.
+
+use std::{
+    ffi::OsString,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use kennel_core::{engine::Monitor, paths::Paths, store::ProjectStore, traits::Supervisor};
+use kennel_probe::{KernelProbe, current_uid};
+use kennel_runner::SystemdSupervisor;
+
+use crate::exit::Failure;
+
+/// What the commands work with. Every part is made only when a command needs it.
+pub struct Parts {
+    pub paths: Paths,
+    pub store: ProjectStore,
+    pub supervisor: Arc<dyn Supervisor>,
+}
+
+impl Parts {
+    /// `program` is this program, which systemd starts to look after sleeping projects.
+    pub fn new(program: PathBuf) -> Result<Self, Failure> {
+        let paths = Paths::from_env()?;
+        let supervisor = Arc::new(SystemdSupervisor::new(&paths, program));
+        Ok(Self { store: ProjectStore::new(&paths.store), supervisor, paths })
+    }
+
+    pub fn monitor(&self) -> Result<Monitor, Failure> {
+        let probe = Box::new(KernelProbe::new()?);
+        let (supervisor, home) = (Arc::clone(&self.supervisor), self.paths.home.clone());
+        Ok(Monitor::new(probe, supervisor, self.store.clone(), current_uid(), home))
+    }
+}
+
+/// Linux adds a mark to the path of a running program when its file was replaced. The new one is there.
+pub fn without_mark(program: PathBuf) -> PathBuf {
+    match program.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
+        Some(path) => OsString::from_vec(path.to_owned()).into(),
+        None => program,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_new_program_after_an_update() {
+        for path in ["/usr/bin/kennel (deleted)", "/usr/bin/kennel"] {
+            assert_eq!(without_mark(path.into()), PathBuf::from("/usr/bin/kennel"));
+        }
+    }
+}

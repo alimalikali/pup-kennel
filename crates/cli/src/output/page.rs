@@ -1,0 +1,103 @@
+//! The text that a command prints, and what the place where it goes can show.
+
+use std::{
+    env,
+    io::{self, IsTerminal},
+};
+
+use rustix::termios::tcgetwinsize;
+
+/// What the place that shows the text can do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// Whether it shows colours.
+    pub colours: bool,
+    /// How many columns a line has. `None` when nobody cuts lines, as in a file.
+    pub width: Option<usize>,
+}
+
+impl Look {
+    /// What standard output can do now.
+    pub fn of_stdout() -> Self {
+        let stdout = io::stdout();
+        if !stdout.is_terminal() {
+            return Self::default();
+        }
+        let is_plain = env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
+            || env::var_os("TERM").is_some_and(|name| name == "dumb");
+        let columns = tcgetwinsize(&stdout).map_or(0, |size| usize::from(size.ws_col));
+        Self { colours: !is_plain, width: Some(if columns == 0 { 80 } else { columns }) }
+    }
+}
+
+/// What a piece of text means. The colours are those of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    Strong,
+    Quiet,
+    Awake,
+    Asleep,
+    /// Something to look at, such as a dev server that was left running.
+    Warning,
+}
+
+impl Tone {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Plain => "",
+            Self::Strong => "1",
+            Self::Quiet => "2",
+            Self::Awake => "32",
+            Self::Asleep => "38;5;105",
+            Self::Warning => "38;5;209",
+        }
+    }
+}
+
+/// Collects the text of a command, so that it can be written in one go.
+#[derive(Debug, Default)]
+pub struct Page {
+    pub look: Look,
+    text: String,
+}
+
+impl Page {
+    pub fn new(look: Look) -> Self {
+        Self { look, text: String::new() }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Add text as it is.
+    pub fn add(&mut self, text: &str, tone: Tone) {
+        if self.look.colours && tone != Tone::Plain && !text.is_empty() {
+            for part in ["\x1b[", tone.code(), "m", text, "\x1b[0m"] {
+                self.text.push_str(part);
+            }
+        } else {
+            self.text.push_str(text);
+        }
+    }
+
+    /// Add a line.
+    pub fn line(&mut self, text: impl AsRef<str>) {
+        self.line_in(text, Tone::Plain);
+    }
+
+    /// Add a line in a tone.
+    pub fn line_in(&mut self, text: impl AsRef<str>, tone: Tone) {
+        self.add(text.as_ref(), tone);
+        self.text.push('\n');
+    }
+
+    /// Add an empty line between two parts.
+    pub fn gap(&mut self) {
+        if !self.text.is_empty() {
+            self.text.push('\n');
+        }
+    }
+}
