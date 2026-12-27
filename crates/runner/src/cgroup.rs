@@ -24,6 +24,12 @@ use crate::names;
 /// Enough for every file but the list of processes of a very large project, which grows it.
 const BUFFER: usize = 8 * 1024;
 
+/// The folder of everything that the user's own systemd runs.
+pub fn folder_of_user() -> PathBuf {
+    let uid = getuid().as_raw();
+    format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service").into()
+}
+
 /// Whether the processes of a project get processor time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rest {
@@ -51,9 +57,7 @@ pub struct Cgroups {
 impl Cgroups {
     /// The folder of this user's projects.
     pub fn of_user() -> Self {
-        let uid = getuid().as_raw();
-        let manager = format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service");
-        Self::at(format!("{manager}/app.slice/{}", names::SLICE))
+        Self::at(folder_of_user().join("app.slice").join(names::SLICE))
     }
 
     /// The same with any folder.

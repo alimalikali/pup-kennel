@@ -24,8 +24,6 @@ use crate::{
     memory, names, shell, unit,
 };
 
-/// How long a login shell may take to set itself up.
-const SHELL_LIMIT: Duration = Duration::from_secs(5);
 /// Longer than the longest time that systemd gives a project before it forces it, see [`unit`].
 const GENTLY: Duration = Duration::from_secs(25);
 /// How long a forced project may take to vanish. Only a broken disk makes it longer.
@@ -161,13 +159,8 @@ impl Supervisor for SystemdSupervisor {
             .map_err(|source| SupervisorError::File { path: project.dir.clone(), source })?;
         let bus = self.bus()?;
         self.logs.begin(id, &project.command).map_err(self.log_error(id))?;
-        let shell = shell::of_user();
-        let question = ShellQuestion {
-            shell: shell.clone(),
-            home: self.paths.home.clone(),
-            kept: self.paths.runtime.join("env"),
-            limit: SHELL_LIMIT,
-        };
+        let shell = shell::usable(shell::of_user());
+        let question = ShellQuestion::new(shell.clone(), &self.paths);
         let environment = question.ask(&dir, env::vars_os());
         if let Some(problem) = environment.problem {
             self.logs.note(id, &problem).map_err(self.log_error(id))?;

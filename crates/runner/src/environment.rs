@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use kennel_core::paths::Paths;
+
 use crate::{kept::Kept, login};
 
 /// Names that never reach a project: what belongs to the shell or the service that ran before it, and
@@ -48,6 +50,9 @@ const PASSED_ON: [&str; 8] = [
 /// Where programs are when no startup file says more.
 const PLAIN_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// How long a shell may take to set itself up.
+const LIMIT: Duration = Duration::from_secs(5);
+
 /// What a project's command gets.
 pub struct Environment {
     /// `NAME=value`.
@@ -69,6 +74,11 @@ pub struct ShellQuestion {
 }
 
 impl ShellQuestion {
+    /// A question for this user's shell.
+    pub fn new(shell: PathBuf, paths: &Paths) -> Self {
+        Self { shell, home: paths.home.clone(), kept: paths.runtime.join("env"), limit: LIMIT }
+    }
+
     /// The environment for a command in this folder.
     ///
     /// `own` is the environment of this program. Only what describes the user and the session is
