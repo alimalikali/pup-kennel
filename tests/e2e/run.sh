@@ -18,6 +18,7 @@ set -uo pipefail
 server=$(cd "$(dirname "$0")" && pwd)/server.py
 PATH=$(realpath "${1:?"the folder with kennel"}"):$PATH
 command -v kennel >/dev/null || { echo "There is no kennel in $1" >&2; exit 2; }
+systemctl --user show-environment >/dev/null || { echo "This needs a systemd session of this user" >&2; exit 2; }
 
 work=$(mktemp -d)
 export HOME=$work/home
@@ -147,6 +148,10 @@ visit=$(($(now) - begin_visit))
 check "a visit wakes it ($visit ms)" '[ "$answer" = "hello from bashrc" ] && [ "$(state e2e-web)" = awake ]'
 check "that takes less than 150 ms" 'in_time $visit 150'
 k sleep e2e-web
+check "a visit wakes it right after it fell asleep, too" '[ "$(page $web)" = "hello from bashrc" ]'
+k sleep e2e-web
+k watch
+check "a second watcher leaves at once" '[ $code = 0 ] && in_time $ms 1000'
 k wake e2e-web
 check "it wakes by hand" '[[ $code = 0 && $(state e2e-web) = awake ]]'
 k sleep e2e-web
