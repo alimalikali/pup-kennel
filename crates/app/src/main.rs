@@ -4,6 +4,7 @@
 
 mod messages;
 mod present;
+mod window;
 
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 mod ui {
