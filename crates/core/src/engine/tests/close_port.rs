@@ -3,7 +3,7 @@ use crate::{
     Holder, HolderKind, ProcessKey,
     engine::{CloseError, Closed},
     testing::port,
-    traits::{Clock, TerminateError},
+    traits::{Clock, Stop, TerminateError},
 };
 
 fn close(laptop: &Laptop, number: u16, sure: bool) -> Result<Closed, CloseError> {
@@ -47,6 +47,18 @@ fn stops_the_whole_command_that_somebody_typed() {
     assert_eq!((closed.holder.name.as_str(), closed.also_closed), ("debate-lab", vec![port(9229)]));
     assert_eq!(laptop.changes(), ["terminate 701 702 703 704"]);
     assert!(laptop.lives(700) && laptop.lives(300), "the shell and the terminal stay");
+}
+
+#[test]
+fn forces_everybody_at_once_when_asked_to() {
+    let laptop = Laptop::new();
+    laptop.dev_server(700, "debate-lab", 3001);
+    let kennel = laptop.kennel(&[laptop.project("Ledgerly", "npm run dev", 3000)]);
+    kennel.start(&id("ledgerly"), super::super::StartOptions::default()).unwrap();
+    for number in [3000, 3001] {
+        kennel.close_port_as(port(number), false, Stop::Now).unwrap();
+    }
+    assert_eq!(laptop.changes(), ["start ledgerly", "stop ledgerly now", "terminate 701 702 703 704 now"]);
 }
 
 #[test]

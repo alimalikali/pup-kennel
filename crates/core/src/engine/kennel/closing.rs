@@ -36,12 +36,18 @@ impl Kennel {
     /// Without `sure`, a holder that is not a dev server is left alone and
     /// [`CloseError::NotADevServer`] is returned.
     pub fn close_port(&self, port: Port, sure: bool) -> Result<Closed, CloseError> {
+        self.close_port_as(port, sure, Stop::Gently)
+    }
+
+    /// The same as [`Self::close_port`], and says how to stop. [`Stop::Now`] forces everybody at once.
+    pub fn close_port_as(&self, port: Port, sure: bool, how: Stop) -> Result<Closed, CloseError> {
         let plan = self.look(|snapshot, overview| self.plan(snapshot, &overview, port, sure))??;
         for project in &plan.projects {
-            self.stop_unit(project, Stop::Gently)?;
+            self.stop_unit(project, how)?;
         }
         if !plan.processes.is_empty() {
-            self.terminator.terminate(&plan.processes, Self::GRACE)?;
+            let grace = if how == Stop::Now { Duration::ZERO } else { Self::GRACE };
+            self.terminator.terminate(&plan.processes, grace)?;
         }
         let ended_at = self.clock.now();
         let rows = loop {
