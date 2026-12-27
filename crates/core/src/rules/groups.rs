@@ -80,7 +80,7 @@ pub fn groups(look: &Look<'_>, strays: &Strays, owners: &[Owner]) -> Vec<AppGrou
         cpu: stray.cpu,
         processes: stray.processes.len(),
     }));
-    for app in named(look, &apps) {
+    for app in named(look, &apps, &mut system) {
         if app.is_known || app.sums.memory() >= NOTABLE {
             groups.push(group(GroupKind::App, app.name, &app.sums));
         } else {
@@ -122,8 +122,8 @@ struct App {
 
 /// Give every app a name, and put apps with the same name together.
 ///
-/// The name of a program that nobody knows costs a read, so it is asked for only when it will be shown.
-fn named(look: &Look<'_>, apps: &[Sums]) -> Vec<App> {
+/// The name of a program that nobody knows costs a read. So the small ones go to `rest` without one.
+fn named(look: &Look<'_>, apps: &[Sums], rest: &mut Sums) -> Vec<App> {
     let mut list: Vec<App> = Vec::new();
     let mut unknown: Vec<(usize, Sums)> = Vec::new();
     let mut add =
@@ -147,8 +147,11 @@ fn named(look: &Look<'_>, apps: &[Sums]) -> Vec<App> {
         }
     }
     for (top, sums) in unknown {
-        let is_notable = sums.memory() >= NOTABLE;
-        add(if is_notable { app_name(look, top) } else { String::new() }, false, sums);
+        if sums.memory() >= NOTABLE {
+            add(app_name(look, top), false, sums);
+        } else {
+            rest.merge(sums);
+        }
     }
     list
 }

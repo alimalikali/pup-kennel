@@ -1,6 +1,6 @@
 //! The name of an app, by its topmost process.
 
-use std::path::{Component, Path};
+use std::path::Path;
 
 use super::{
     commands::shorten,
@@ -88,43 +88,28 @@ fn name_from_files(look: &Look<'_>, place: usize, details: &ProcessDetails) -> S
     if !runs_scripts {
         return capital(bare(program));
     }
-    let script = script(&details.args);
-    let from_script = script.and_then(|script| {
+    let home = &look.facts.home;
+    let script = script(&details.args).map(|script| {
         let path = details.cwd.as_deref().unwrap_or(Path::new("/")).join(script);
-        let in_folder =
-            || own_folder(&path, &look.facts.home).filter(|_| script.contains('/') || script == ".");
-        in_folder().or_else(|| Some(last_name(program, tool(script)))).map(capital)
+        let is_place = script.contains('/') || script == ".";
+        // A program that is called by its name, such as `/usr/bin/blueman-applet`, needs no folder.
+        let start = if path.extension().is_some() { path.parent() } else { Some(path.as_path()) };
+        let place = start.filter(|_| is_place).and_then(|start| telling_name(start, home));
+        capital(place.unwrap_or_else(|| last_name(program, tool(script))))
     });
-    let from_program = || {
-        details
-            .exe
-            .as_deref()
-            .filter(|_| short == "electron")
-            .and_then(|exe| own_folder(exe, &look.facts.home).map(|folder| capital(bare(folder))))
+    let above_electron = || {
+        let folder = details.exe.as_deref().filter(|_| short == "electron")?.parent()?;
+        telling_name(folder, home).map(|folder| capital(bare(folder)))
     };
-    from_script.or_else(from_program).unwrap_or_else(|| capital(bare(program)))
+    script.or_else(above_electron).unwrap_or_else(|| capital(bare(program)))
 }
 
-/// The nearest folder above a file whose name says something: `Bruno` for `/opt/Bruno/resources/app.asar`.
-fn own_folder<'a>(file: &'a Path, home: &Path) -> Option<&'a str> {
-    let is_folder = file.extension().is_none();
-    let mut path = Some(file).filter(|_| is_folder).or(file.parent())?;
-    loop {
-        if path == home {
-            return None;
-        }
-        match path.components().next_back()? {
-            Component::Normal(name) => {
-                let name = name.to_str()?;
-                if !COMMON_FOLDERS.contains(&name) && !name.starts_with('.') {
-                    return Some(name);
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-            Component::CurDir | Component::ParentDir => {}
-        }
-        path = path.parent()?;
-    }
+/// The nearest name in a path that says something: `Bruno` in `/opt/Bruno/resources`.
+fn telling_name<'a>(path: &'a Path, home: &Path) -> Option<&'a str> {
+    path.ancestors()
+        .take_while(|path| *path != home)
+        .filter_map(|path| path.file_name()?.to_str())
+        .find(|name| !COMMON_FOLDERS.contains(name) && !name.starts_with('.'))
 }
 
 /// Java starts classes by their long name: `GradleDaemon` in `org.gradle.launcher.GradleDaemon`.
@@ -132,8 +117,8 @@ fn last_name<'a>(program: &str, name: &'a str) -> &'a str {
     if program == "java" { name.rsplit('.').next().unwrap_or(name) } else { name }
 }
 
-/// The editors of JetBrains all run in `java`, so only the folder tells them apart. Parts of VS Code
-/// and its relatives run in `node` or `python3`.
+/// Some editors run in a `java` that they bring along, so only its folder tells them apart. Parts of
+/// others run in `node` or `python3`.
 fn editor_by_path(details: &ProcessDetails) -> Option<&'static str> {
     let exe = details.exe.as_deref().and_then(Path::to_str);
     let paths = || exe.into_iter().chain(script(&details.args));

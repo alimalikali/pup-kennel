@@ -97,15 +97,12 @@ fn busiest(groups: &[AppGroup]) -> Option<&AppGroup> {
 fn busy(machine: &Machine, groups: &[AppGroup]) -> Headline {
     let all = f32::from(machine.cores);
     let cores = if machine.cores == 1 { "core" } else { "cores" };
-    let text = match busiest(groups) {
-        Some(app) => {
-            let part = short(app.cpu / 100.0, all);
-            format!("{} keeps the processor busy: {part} of your {all} {cores}.", app.name)
-        }
-        None => {
-            let part = short(machine.cpu / 100.0 * all, all);
-            format!("The processor is busy: {part} of your {all} {cores} are used.")
-        }
+    let text = if let Some(app) = busiest(groups) {
+        let part = short(app.cpu / 100.0, all);
+        format!("{} keeps the processor busy: {part} of your {all} {cores}.", app.name)
+    } else {
+        let part = short(machine.cpu / 100.0 * all, all);
+        format!("The processor is busy: {part} of your {all} {cores} are used.")
     };
     say(Mood::Watch, Topic::Processor, text)
 }

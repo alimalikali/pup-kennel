@@ -1,5 +1,12 @@
+mod commands;
 mod families;
+mod groups;
+mod headline;
+mod invariants;
 mod laptops;
+mod ports;
+mod projects;
+mod speed;
 mod strays;
 
 use std::{

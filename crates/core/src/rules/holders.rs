@@ -78,8 +78,10 @@ fn system_holder(listener: &Listener, uid: u32) -> Holder {
         let name = names::service(base).map_or_else(|| words::one_line(unit), str::to_owned);
         let stop = if name == "Docker" {
             Some(format!("docker stop $(docker ps -q --filter publish={port})"))
+        } else if names::is_vital(base) {
+            None
         } else {
-            Some(unit).filter(|_| !names::is_vital(base)).and_then(stop_service)
+            stop_service(unit)
         };
         return system(&name, stop);
     }
