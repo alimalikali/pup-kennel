@@ -6,6 +6,8 @@ mod form;
 mod list;
 mod notices;
 mod panel;
+#[cfg(test)]
+mod pieces;
 mod screen;
 mod search;
 mod state;

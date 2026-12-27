@@ -81,8 +81,8 @@ export component EntryLine inherits Rectangle {
     Rectangle {
         x: -10px;
         width: parent.width + 20px;
-        y: 1px;
-        height: parent.height - 1px;
+        y: 2px;
+        height: parent.height - 3px;
         border-radius: 7px;
         background: touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
         animate background { duration: Theme.quick; }
@@ -98,9 +98,9 @@ export component EntryLine inherits Rectangle {
 
     scope := FocusScope {
         x: -6px;
-        y: 5px;
+        y: 6px;
         width: parent.width + 12px;
-        height: 47px;
+        height: 46px;
         focus-on-click: false;
         focus-on-tab-navigation: root.opens;
         accessible-role: list-item;
@@ -130,8 +130,8 @@ export component EntryLine inherits Rectangle {
     }
 
     HorizontalLayout {
-        y: 1px;
-        height: 56px;
+        y: 3px;
+        height: 52px;
 
         VerticalLayout {
             width: root.narrow ? 96px : 104px;

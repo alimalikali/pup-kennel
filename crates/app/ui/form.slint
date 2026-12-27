@@ -222,7 +222,7 @@ export component ProjectForm inherits Rectangle {
 
     Rectangle {
         width: 600px;
-        height: min(1px + lines.preferred-height + foot.height, root.height - 40px);
+        height: min(2px + lines.preferred-height + foot.height, root.height - 40px);
         border-radius: 12px;
         border-width: 1px;
         border-color: Theme.rim;
@@ -235,7 +235,7 @@ export component ProjectForm inherits Rectangle {
             x: 1px;
             y: 1px;
             width: parent.width - 2px;
-            height: parent.height - foot.height - 1px;
+            height: parent.height - foot.height - 2px;
 
             lines := VerticalLayout {
                 padding: 25px;
