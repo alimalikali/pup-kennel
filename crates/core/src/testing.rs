@@ -84,6 +84,8 @@ pub struct State {
     pub calls: Vec<String>,
     /// Projects that start without ever listening on their port.
     pub silent: bool,
+    /// Projects that ignore a gentle stop. It lasts until somebody forces them.
+    pub stubborn: Vec<ProjectId>,
     /// Processes that survive being asked and forced to end.
     pub immortal: Vec<u32>,
     /// Processes that something starts again at once, with a new number and the same ports.
@@ -168,6 +170,7 @@ impl Default for FakeLinux {
             logs_in: PathBuf::from(HOME).join(".local/state/pup-kennel/logs"),
             calls: Vec::new(),
             silent: false,
+            stubborn: Vec::new(),
             immortal: Vec::new(),
             respawning: Vec::new(),
             watcher_works: true,
@@ -470,6 +473,13 @@ impl Supervisor for FakeLinux {
         let mut state = self.state();
         state.ask_systemd_to("stop", project, if how == Stop::Now { " now" } else { "" })?;
         let pids = Self::running(&mut state, project)?.pids.clone();
+        if how == Stop::Gently && state.stubborn.contains(project) {
+            drop(state);
+            while self.state().units.iter().any(|unit| unit.project == *project) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return Ok(());
+        }
         state.units.retain(|unit| unit.project != *project);
         Self::end(&mut state, &pids);
         Ok(())
