@@ -42,7 +42,10 @@ impl fmt::Display for Numbers {
     }
 }
 
-/// Look 200 times, with short breaks as in real life.
+/// Look 200 times, with short breaks.
+///
+/// With breaks of a second, as in the app, each look takes two to three times as long, because other programs
+/// have used the processor's caches in between.
 pub fn measure() -> Result<Numbers, Box<dyn Error>> {
     let server = TcpListener::bind(("127.0.0.1", 0))?;
     let address = server.local_addr()?;

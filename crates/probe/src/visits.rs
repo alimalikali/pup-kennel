@@ -75,8 +75,8 @@ impl VisitSensor for KernelVisitSensor {
         if self.asleep.is_empty() {
             return Ok(Vec::new());
         }
-        // Listing the few listeners costs as much as asking for two of them. It also shows all listeners
-        // that share one port, of which a single question only finds one.
+        // Asking for each listener would be cheaper, but it only finds one of several that share a port. The
+        // whole list takes about 0.01 ms.
         self.netlink.list(LISTENING, &[], &mut self.found).map_err(failed)?;
         let waits = |cgroup_id: u64| {
             self.found.iter().any(|socket| socket.cgroup_id == cgroup_id && socket.unread > 0)
