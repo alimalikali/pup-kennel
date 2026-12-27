@@ -7,7 +7,7 @@ use std::{
 
 use super::{
     look::Look,
-    names::{Known, known, lower},
+    names::{Known, known},
     programs::{ShellUse, file_name, program, script, shell_use, title, tool},
 };
 use crate::{ProcessDetails, words};
@@ -87,7 +87,7 @@ fn from_args(name: &str, details: &ProcessDetails) -> String {
     let runtime = program(name, details);
     let runs = script(&details.args)
         .filter(|script| {
-            known(&lower(runtime)) == Some(Known::Runtime) && rest.first().is_some_and(|arg| arg == script)
+            known(runtime) == Some(Known::Runtime) && rest.first().is_some_and(|arg| arg == script)
         })
         .and_then(|script| tool_words(runtime, script, here));
     let (words, rest) = match runs {

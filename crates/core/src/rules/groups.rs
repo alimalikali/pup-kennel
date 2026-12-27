@@ -1,7 +1,7 @@
 use super::{
     app_names::{app_name, known_name},
     look::Look,
-    names::{Known, known, lower},
+    names::{Known, known},
     programs::Role,
     strays::Strays,
     sums::Sums,
@@ -141,7 +141,7 @@ fn named(look: &Look<'_>, apps: &[Sums], rest: &mut Sums) -> Vec<App> {
         let name = &look.at(top).name;
         if let Some(name) = known_name(look, top) {
             add(name.to_owned(), true, *sums);
-        } else if matches!(known(&lower(name)), Some(Known::Runtime | Known::Shell)) {
+        } else if matches!(known(name), Some(Known::Runtime | Known::Shell)) {
             add(app_name(look, top), false, *sums);
         } else if let Some((_, all)) = unknown.iter_mut().find(|(other, _)| look.at(*other).name == *name) {
             all.merge(*sums);

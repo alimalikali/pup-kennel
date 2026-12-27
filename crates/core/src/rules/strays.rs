@@ -5,7 +5,7 @@ use super::{
     commands::{shorten, typed},
     facts::LEFT_RUNNING_AFTER,
     look::Look,
-    names,
+    names::{Known, known},
     ports::main_first,
     programs::{Role, program},
     sums::Sums,
@@ -81,8 +81,7 @@ fn server_folder(look: &Look<'_>, holder: usize) -> Option<PathBuf> {
     let details = look.details(holder)?;
     let dir = look.project_folder(holder)?;
     let role = look.role(holder);
-    let is_runtime =
-        names::known(&names::lower(program(&process.name, &details))) == Some(names::Known::Runtime);
+    let is_runtime = known(program(&process.name, &details)) == Some(Known::Runtime);
     let is_built_here = details.exe.as_deref().is_some_and(|exe| {
         exe.starts_with(&dir)
             || exe.starts_with(look.facts.home.join(".cache/go-build"))

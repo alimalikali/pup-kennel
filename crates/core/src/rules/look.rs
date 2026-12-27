@@ -2,7 +2,7 @@ use std::{cell::Cell, path::PathBuf, sync::Arc};
 
 use super::{
     facts::Facts,
-    names::{Known, known, lower},
+    names::{Known, known},
     programs::{Role, role, role_by_name},
     tree::Tree,
 };
@@ -81,13 +81,9 @@ impl<'a> Look<'a> {
     /// The same without a read for programs that nobody knows. Shells and runtimes can be anything, so
     /// their command lines are read here too.
     pub fn quick_role(&self, place: usize) -> Role {
-        match known(&lower(&self.at(place).name)) {
+        match known(&self.at(place).name) {
             Some(Known::Shell | Known::Runtime) => self.role(place),
-            Some(Known::Agent(agent)) => Role::Agent(agent),
-            Some(Known::Terminal) => Role::Terminal,
-            Some(Known::Editor) => Role::Editor,
-            Some(Known::Desktop) => Role::Desktop,
-            Some(Known::Browser | Known::Helper | Known::Starter) | None => Role::Other,
+            known => known.and_then(Role::of).unwrap_or(Role::Other),
         }
     }
 

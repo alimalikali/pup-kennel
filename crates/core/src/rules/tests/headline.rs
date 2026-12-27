@@ -177,6 +177,15 @@ fn dev_servers_left_running_count_from_500_megabytes() {
 }
 
 #[test]
+fn a_saved_dev_server_has_the_same_name_in_the_sentence_as_in_the_list() {
+    let (_, text) = say(|laptop| {
+        laptop.strays = vec![stray("debate-lab", 612, true)];
+        laptop.groups.push(group(GroupKind::Stray(laptop.strays[0].key), "Debate Lab", 6, 0.0));
+    });
+    assert_eq!(text, "Debate Lab was left running. It holds 612 MB.");
+}
+
+#[test]
 fn without_a_big_app_the_total_is_named() {
     let without_apps = |used: u64| {
         say(|laptop| {

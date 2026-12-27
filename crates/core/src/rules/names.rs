@@ -1,4 +1,4 @@
-//! Tables of names. All of them expect lower case.
+//! Tables of names.
 //!
 //! The kernel cuts the names of processes after 15 bytes, so a few entries end early.
 
@@ -29,8 +29,9 @@ pub enum Known {
     Runtime,
 }
 
-/// Look a program up.
+/// Look a program up, in upper or lower case.
 pub fn known(program: &str) -> Option<Known> {
+    let program = &*lower(program);
     if is_runtime(program) {
         return Some(Known::Runtime);
     }
@@ -197,7 +198,7 @@ fn is_desktop(program: &str) -> bool {
     ) || FAMILIES.iter().any(|family| program.starts_with(family))
 }
 
-/// The name that people know an app by.
+/// The name that people know an app by. Expects lower case.
 pub fn app(program: &str) -> Option<&'static str> {
     Some(match program {
         "chrome" | "google-chrome" | "google-chrome-stable" => "Chrome",
@@ -268,7 +269,7 @@ pub fn app(program: &str) -> Option<&'static str> {
     })
 }
 
-/// The name of a service of the system, by its unit without the ending.
+/// The name of a service of the system, by its unit without the ending. Expects lower case.
 pub fn service(unit: &str) -> Option<&'static str> {
     Some(match unit {
         "postgresql" | "postgres" => "PostgreSQL",

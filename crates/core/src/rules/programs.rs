@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::names::{Known, bare, known, lower};
+use super::names::{Known, bare, known};
 use crate::{Agent, ProcessDetails};
 
 /// What a process is to the rules.
@@ -31,6 +31,17 @@ pub enum Role {
 }
 
 impl Role {
+    /// The role of a program that is always the same, whatever its command line says.
+    pub fn of(known: Known) -> Option<Self> {
+        match known {
+            Known::Terminal => Some(Self::Terminal),
+            Known::Editor => Some(Self::Editor),
+            Known::Agent(agent) => Some(Self::Agent(agent)),
+            Known::Desktop => Some(Self::Desktop),
+            Known::Browser | Known::Helper | Known::Starter | Known::Shell | Known::Runtime => None,
+        }
+    }
+
     /// Whether it is never part of a dev server, even when a dev server started it.
     pub fn stands_alone(self) -> bool {
         matches!(
@@ -42,28 +53,19 @@ impl Role {
 
 /// The role, if the kernel's name for the process is enough to tell.
 pub fn role_by_name(name: &str) -> Option<Role> {
-    match known(&lower(name))? {
-        Known::Terminal => Some(Role::Terminal),
-        Known::Editor => Some(Role::Editor),
-        Known::Agent(agent) => Some(Role::Agent(agent)),
-        Known::Desktop => Some(Role::Desktop),
-        Known::Browser | Known::Helper | Known::Starter | Known::Shell | Known::Runtime => None,
-    }
+    known(name).and_then(Role::of)
 }
 
 /// The role of a process with this name from the kernel.
 pub fn role(name: &str, details: &ProcessDetails) -> Role {
-    let is_built_here = details.exe.as_deref().is_some_and(is_fresh_build);
-    if let Some(role) = role_by_name(name).filter(|_| !is_built_here) {
-        return role;
+    if details.exe.as_deref().is_some_and(is_fresh_build) {
+        return Role::Other;
     }
     let program = program(name, details);
-    match known(&lower(program)) {
-        _ if is_built_here => Role::Other,
-        Some(Known::Terminal) => Role::Terminal,
-        Some(Known::Editor) => Role::Editor,
-        Some(Known::Agent(agent)) => Role::Agent(agent),
-        Some(Known::Desktop) => Role::Desktop,
+    if let Some(role) = role_by_name(name).or_else(|| role_by_name(program)) {
+        return role;
+    }
+    match known(program) {
         Some(Known::Starter) => Role::Starter,
         Some(Known::Helper) if program == "make" && runs_in_parallel(&details.args) => Role::Starter,
         Some(Known::Helper) => Role::Helper,
@@ -75,7 +77,7 @@ pub fn role(name: &str, details: &ProcessDetails) -> Role {
         // Tests start browsers of their own, and those have to go together with the tests.
         Some(Known::Browser) if details.args.iter().any(|arg| is_for_machines(arg)) => Role::Other,
         Some(Known::Browser) => Role::Browser,
-        None => Role::Other,
+        _ => Role::Other,
     }
 }
 

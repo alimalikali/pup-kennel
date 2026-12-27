@@ -57,7 +57,7 @@ fn all<'a>(
         say(Mood::Watch, Topic::Disk, text)
     }));
     rules.push(machine.battery.as_ref().and_then(low_battery));
-    rules.push(left_running(strays));
+    rules.push(left_running(groups, strays));
     rules.push(Some(calm(machine, groups)));
     rules.into_iter().flatten()
 }
@@ -124,13 +124,18 @@ fn low_battery(battery: &Battery) -> Option<Headline> {
     is_low.then(|| say(Mood::Watch, Topic::Battery, format!("Battery at {}%{left}.", battery.percent)))
 }
 
-fn left_running(strays: &[Stray]) -> Option<Headline> {
+fn left_running(groups: &[AppGroup], strays: &[Stray]) -> Option<Headline> {
     let left: Vec<&Stray> = strays.iter().filter(|stray| stray.left_running).collect();
     let memory: u64 = left.iter().map(|stray| stray.memory).sum();
     let size = words::bytes(memory);
     let text = match left.as_slice() {
         _ if memory < MUCH_FOR_LEFTOVERS => return None,
-        [stray] => format!("{} was left running. It holds {size}.", stray.name),
+        [stray] => {
+            // A saved one is listed by the name of its project.
+            let group = groups.iter().find(|group| group.kind == GroupKind::Stray(stray.key));
+            let name = group.map_or(&stray.name, |group| &group.name);
+            format!("{name} was left running. It holds {size}.")
+        }
         several => format!("{} dev servers were left running. They hold {size}.", several.len()),
     };
     Some(say(Mood::Watch, Topic::LeftRunning, text))

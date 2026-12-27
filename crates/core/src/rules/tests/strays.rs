@@ -255,7 +255,7 @@ fn every_dev_server_is_one_saved_project_and_the_port_says_more_than_the_command
         let mut strays = look(&linux, &projects).strays;
         strays.sort_by_key(|stray| stray.key);
         let found: Vec<_> =
-            strays.iter().map(|stray| stray.saved_as.as_ref().map(|id| id.as_str())).collect();
+            strays.iter().map(|stray| stray.saved_as.as_ref().map(crate::ProjectId::as_str)).collect();
         assert_eq!(found, expected, "{projects:?}");
     }
 }
