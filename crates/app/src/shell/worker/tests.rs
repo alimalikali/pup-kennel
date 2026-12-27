@@ -45,8 +45,8 @@ impl PretendDesktop {
 }
 
 impl Desktop for PretendDesktop {
-    fn pick_folder(&self) -> Result<Option<PathBuf>, NoDialog> {
-        self.ask("dialog".into()).map_err(|_| NoDialog)?;
+    fn pick_folder(&self, window: &str) -> Result<Option<PathBuf>, NoDialog> {
+        self.ask(format!("dialog of {window}")).map_err(|_| NoDialog)?;
         drop(lock(&self.open));
         Ok(self.picks.clone())
     }
@@ -183,6 +183,10 @@ impl Window {
         assert_eq!(&ended, task);
         outcome
     }
+}
+
+fn pick_folder() -> Request {
+    Request::PickFolder("x11:2a".into())
 }
 
 fn start_of(id: &ProjectId) -> Task {
@@ -576,14 +580,14 @@ fn the_desktop_is_asked_and_its_problems_are_told() {
             thread::sleep(Duration::from_millis(5));
         }
     }
-    window.ask(Request::PickFolder);
+    window.ask(pick_folder());
     assert_eq!(window.news(), Event::Picked(Some(picked)));
 
     let window = laptop.window_with(
         PretendDesktop { is_broken: true, ..Default::default() },
         Box::new(SystemClock::default()),
     );
-    window.ask(Request::PickFolder);
+    window.ask(pick_folder());
     assert_eq!(window.news(), Event::NoFolderDialog);
     window.ask(Request::OpenFolder(folder));
     let Event::Problem(problem) = window.news() else { panic!("the problem was not told") };
@@ -597,11 +601,11 @@ fn a_second_click_opens_no_second_dialog() {
     let (asked, dialog) = (Arc::clone(&desktop.asked), Arc::clone(&desktop.open));
     let open = lock(&dialog);
     let window = laptop.window_with(desktop, Box::new(SystemClock::default()));
-    window.ask(Request::PickFolder).ask(Request::PickFolder);
+    window.ask(pick_folder()).ask(pick_folder());
     window.during(Duration::from_millis(200));
     drop(open);
     assert_eq!(window.news(), Event::Picked(None));
-    assert_eq!(*lock(&asked), ["dialog"]);
+    assert_eq!(*lock(&asked), ["dialog of x11:2a"]);
 }
 
 #[test]

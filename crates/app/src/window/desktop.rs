@@ -10,6 +10,7 @@ use slint::{
         winit::{
             event::{ElementState, WindowEvent},
             keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
+            raw_window_handle::{HasWindowHandle as _, RawWindowHandle},
             window::{Theme, UserAttentionType, Window},
         },
     },
@@ -123,6 +124,20 @@ pub fn quit() {
     let _ = slint::quit_event_loop();
 }
 
+/// What the desktop calls the window, for a dialog that belongs to it. Empty when nobody knows.
+pub fn name(app: &AppWindow) -> String {
+    let name = |window: &Window| window.window_handle().map(|handle| name_of(handle.as_raw()));
+    app.window().with_winit_window(name).and_then(Result::ok).unwrap_or_default()
+}
+
+fn name_of(window: RawWindowHandle) -> String {
+    match window {
+        RawWindowHandle::Xlib(window) => format!("x11:{:x}", window.window),
+        // On Wayland a window has to ask for its name, and nothing here can do that.
+        _ => String::new(),
+    }
+}
+
 /// Whether the keyboard goes to the window. True as long as nobody knows.
 pub fn has_focus(app: &AppWindow) -> bool {
     app.window().with_winit_window(Window::has_focus).unwrap_or(true)
@@ -144,6 +159,10 @@ pub fn raise(app: &AppWindow) -> Result<(), PlatformError> {
 
 #[cfg(test)]
 mod tests {
+    use std::ptr::NonNull;
+
+    use slint::winit_030::winit::raw_window_handle::{WaylandWindowHandle, XlibWindowHandle};
+
     use super::*;
 
     const K: PhysicalKey = PhysicalKey::Code(KeyCode::KeyK);
@@ -171,6 +190,14 @@ mod tests {
         assert_eq!(opens(960.0, 540.0), LogicalSize::new(928.0, 452.0), "full HD at twice the size");
         assert_eq!(opens(1024.0, 1280.0), LogicalSize::new(992.0, 780.0), "only too wide");
         assert_eq!(opens(1.0, 1.0), own, "a screen that says nothing about itself");
+    }
+
+    #[test]
+    fn tells_a_dialog_which_window_it_belongs_to() {
+        let x11 = RawWindowHandle::Xlib(XlibWindowHandle::new(0x0280_0003));
+        assert_eq!(name_of(x11), "x11:2800003");
+        let wayland = RawWindowHandle::Wayland(WaylandWindowHandle::new(NonNull::dangling()));
+        assert_eq!(name_of(wayland), "");
     }
 
     #[test]

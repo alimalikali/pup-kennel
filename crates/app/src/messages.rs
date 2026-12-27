@@ -18,8 +18,9 @@ pub enum Request {
     Do(Task),
     /// Look into a folder that somebody wants to add. Answered by [`Event::Suggested`].
     Suggest(PathBuf),
-    /// Open the desktop's folder dialog. Answered by [`Event::Picked`].
-    PickFolder,
+    /// Open the desktop's folder dialog in front of the window with this name. Answered by
+    /// [`Event::Picked`].
+    PickFolder(String),
     /// Follow this project's output from now on, or stop following. Answered by [`Event::Log`] now and
     /// whenever there are new lines.
     FollowLog(Option<ProjectId>),

@@ -262,12 +262,7 @@ impl Screen {
         let effects = change(&mut self.state.borrow_mut());
         for effect in effects {
             match effect {
-                Effect::Ask(request) => {
-                    if let Some(requests) = &*self.requests.borrow() {
-                        // The worker is gone only when the app is about to end.
-                        let _ = requests.send(request);
-                    }
-                }
+                Effect::Ask(request) => self.ask(request),
                 Effect::Copy(text) => self.app.invoke_copy(text.into()),
                 Effect::ComeForward => self.come_forward(),
                 Effect::LookForPanel => self.later(|screen| async move {
@@ -275,7 +270,15 @@ impl Screen {
                         screen.did(State::has_no_panel);
                     }
                 }),
+                Effect::PickFolder => self.ask(Request::PickFolder(desktop::name(&self.app))),
             }
+        }
+    }
+
+    fn ask(&self, request: Request) {
+        if let Some(requests) = &*self.requests.borrow() {
+            // The worker is gone only when the app is about to end.
+            let _ = requests.send(request);
         }
     }
 
@@ -315,7 +318,7 @@ impl Screen {
         app.on_add_folder(on!(self, || State::add_folder));
         app.on_type_in_form(on!(self, |line, text| |state| state.with_form(|form| form.type_in(line, &text))));
         app.on_look_into_folder(on!(self, || |state| state.with_form(Form::look_into_folder)));
-        app.on_choose_folder(on!(self, || |_| vec![Effect::Ask(Request::PickFolder)]));
+        app.on_choose_folder(on!(self, || |_| vec![Effect::PickFolder]));
         app.on_choose_sleep(
             on!(self, |index| |state| state.with_form(|form| form.choose_sleep(place(index))))
         );

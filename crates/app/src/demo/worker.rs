@@ -163,8 +163,8 @@ impl Pretend {
                     (self.emit)(Event::Suggested(dir, suggestion));
                 }
             }
-            Request::PickFolder if self.data == Data::Empty => (self.emit)(Event::NoFolderDialog),
-            Request::PickFolder => {
+            Request::PickFolder(_) if self.data == Data::Empty => (self.emit)(Event::NoFolderDialog),
+            Request::PickFolder(_) => {
                 thread::sleep(TASK);
                 (self.emit)(Event::Picked(Some(Path::new(HOME).join("Dev/recipe-box"))));
             }
