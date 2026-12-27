@@ -58,21 +58,17 @@ impl Logs {
     /// The last lines of the last run, oldest first, as a terminal would show them.
     pub fn tail(&self, project: &ProjectId, lines: usize) -> io::Result<Vec<String>> {
         let Some(mut log) = unless_missing(File::open(self.path(project)))? else { return Ok(Vec::new()) };
+        let (text, is_whole) = Self::end_of(&mut log)?;
+        Ok(last_run(&text, is_whole, lines))
+    }
+
+    /// Read the end of a log, and say whether that is all of it.
+    pub fn end_of(log: &mut File) -> io::Result<(Vec<u8>, bool)> {
         let start = log.metadata()?.len().saturating_sub(WINDOW);
         log.seek(SeekFrom::Start(start))?;
         let mut window = Vec::new();
         log.take(WINDOW).read_to_end(&mut window)?;
-        let text = String::from_utf8_lossy(if start == 0 { &window } else { from_line_start(&window) });
-        let mut last_run = Vec::new();
-        for line in text.lines() {
-            if is_start(line) {
-                last_run.clear();
-            } else {
-                last_run.push(line);
-            }
-        }
-        let wanted = last_run.split_off(last_run.len().saturating_sub(lines));
-        Ok(wanted.into_iter().map(screen::shown).collect())
+        Ok((window, start == 0))
     }
 
     /// Cut a log that grew too long, also while the project writes to it.
@@ -105,6 +101,21 @@ impl Logs {
         let line_break = if last == *b"\n" { "" } else { "\n" };
         log.write_all(format!("{line_break}{line}\n").as_bytes())
     }
+}
+
+/// The last lines of the last run in the end of a log, as a terminal would show them.
+pub fn last_run(text: &[u8], is_whole: bool, lines: usize) -> Vec<String> {
+    let text = String::from_utf8_lossy(if is_whole { text } else { from_line_start(text) });
+    let mut last_run = Vec::new();
+    for line in text.lines() {
+        if is_start(line) {
+            last_run.clear();
+        } else {
+            last_run.push(line);
+        }
+    }
+    let wanted = last_run.split_off(last_run.len().saturating_sub(lines));
+    wanted.into_iter().map(screen::shown).collect()
 }
 
 /// Copy everything behind `from` to the start of the file and cut the rest off.

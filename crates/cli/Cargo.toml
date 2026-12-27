@@ -13,9 +13,20 @@ name = "kennel"
 path = "src/main.rs"
 
 [dependencies]
+clap.workspace = true
+clap_complete.workspace = true
 kennel-core.workspace = true
 kennel-probe.workspace = true
 kennel-runner.workspace = true
+rustix = { workspace = true, features = ["termios"] }
+serde.workspace = true
+serde_json.workspace = true
+signal-hook.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+kennel-core = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true
