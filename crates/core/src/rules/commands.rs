@@ -58,7 +58,7 @@ fn from_folder(details: &ProcessDetails, dir: &Path, command: String) -> String 
 
 fn from_args(name: &str, details: &ProcessDetails) -> String {
     if let Some(title) = title(&details.args) {
-        return title.to_owned();
+        return from_title(title);
     }
     let Some((first, rest)) = details.args.split_first() else { return name.to_owned() };
     if details.exe.as_deref().and_then(Path::to_str).is_some_and(|exe| exe.contains("/go-build")) {
@@ -77,6 +77,19 @@ fn from_args(name: &str, details: &ProcessDetails) -> String {
     };
     let args = rest.iter().map(|arg| quoted(below(arg, here).unwrap_or(arg)));
     words.into_iter().chain(args).collect::<Vec<_>>().join(" ")
+}
+
+/// npm leaves out the `--` that keeps its own options apart from those of the script, and it calls `npx`
+/// by its long name.
+fn from_title(title: &str) -> String {
+    let Some(rest) = title.strip_prefix("npm ") else { return title.to_owned() };
+    if let Some(rest) = rest.strip_prefix("exec ") {
+        return format!("npx {rest}");
+    }
+    match rest.split_once(" -") {
+        Some((script, options)) => format!("npm {script} -- -{options}"),
+        None => title.to_owned(),
+    }
 }
 
 /// How people start the tool behind a script, when they don't name the runtime: `npm`, `npx vite` or

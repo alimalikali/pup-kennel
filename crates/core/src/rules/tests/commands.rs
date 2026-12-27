@@ -21,6 +21,8 @@ fn shows_what_somebody_typed() {
     let global = "/home/ali/.nvm/versions/node/v22.11.0/bin/nodemon";
     for (args, expected) in [
         (vec!["npm run dev"], "npm run dev"),
+        (vec!["npm run dev --port 4000 -h"], "npm run dev -- --port 4000 -h"),
+        (vec!["npm exec vite --port 4000"], "npx vite --port 4000"),
         (vec!["node", NPM, "run", "dev"], "npm run dev"),
         (vec!["node", "/usr/bin/npm", "start", "--", "-p", "4000"], "npm start -- -p 4000"),
         (vec!["node", "/usr/share/yarn/bin/yarn.js", "dev"], "yarn dev"),
