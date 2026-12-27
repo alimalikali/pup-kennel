@@ -1,0 +1,211 @@
+//! The worker behind the window. It looks at the laptop and does what people ask for, so the window never
+//! waits for anything.
+
+mod desktop;
+mod looker;
+mod outcome;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+};
+
+use kennel_core::{
+    Stray, detect,
+    engine::{Kennel, Monitor},
+};
+
+use self::{
+    desktop::{Desktop, RealDesktop},
+    looker::{Looker, News},
+};
+use super::launch::LaunchError;
+use crate::{
+    messages::{Event, Outcome, Request, Task},
+    window::Emit,
+};
+
+/// Start the worker. `home` is written as `~` in what it says.
+///
+/// It ends when the sender is dropped, and does not wait for tasks that still run: systemd does the work.
+pub fn spawn(kennel: Arc<Kennel>, monitor: Monitor, home: PathBuf, emit: Emit) -> Sender<Request> {
+    start(kennel, monitor, home, emit, Box::new(RealDesktop))
+}
+
+fn start(
+    kennel: Arc<Kennel>,
+    monitor: Monitor,
+    home: PathBuf,
+    emit: Emit,
+    desktop: Box<dyn Desktop>,
+) -> Sender<Request> {
+    let (requests, inbox) = mpsc::channel();
+    let (news, for_looker) = mpsc::channel();
+    let strays = Arc::default();
+    let looker = Looker::new(Arc::clone(&kennel), monitor, Arc::clone(&strays), Arc::clone(&emit));
+    let worker = Arc::new(Worker {
+        kennel,
+        home,
+        desktop,
+        emit,
+        news,
+        strays,
+        lines: Mutex::default(),
+        is_picking: AtomicBool::new(false),
+    });
+    worker.aside(move |_| looker.run(&for_looker));
+    let serving = Arc::clone(&worker);
+    worker.aside(move |_| serving.serve(&inbox));
+    requests
+}
+
+struct Worker {
+    kennel: Arc<Kennel>,
+    home: PathBuf,
+    desktop: Box<dyn Desktop>,
+    emit: Emit,
+    news: Sender<News>,
+    /// The dev servers outside Kennel at the last look.
+    strays: Arc<Mutex<Vec<Stray>>>,
+    /// Tasks that wait for each other stand in one line. The first one of each line runs.
+    lines: Mutex<Vec<VecDeque<Task>>>,
+    /// The folder dialog is open.
+    is_picking: AtomicBool,
+}
+
+impl Worker {
+    fn serve(self: &Arc<Self>, inbox: &Receiver<Request>) {
+        for request in inbox {
+            match request {
+                Request::Pace(pace) => self.tell(News::Pace(pace)),
+                Request::FollowLog(id) => self.tell(News::Follow(id)),
+                Request::SetSettings(settings) => self.tell(News::SetSettings(settings)),
+                Request::Do(task) => self.line_up(task),
+                Request::Suggest(dir) => self.aside(move |worker| {
+                    let suggestion = detect::suggest(&dir);
+                    (worker.emit)(Event::Suggested(dir, suggestion));
+                }),
+                Request::PickFolder => self.aside(Self::pick_folder),
+                Request::OpenPage(port) => {
+                    self.aside(move |worker| worker.opened(&worker.desktop.open_page(port)));
+                }
+                Request::OpenFolder(path) => {
+                    self.aside(move |worker| worker.opened(&worker.desktop.open_folder(&path)));
+                }
+                Request::OpenLog(id) => self.aside(move |worker| {
+                    worker.opened(&worker.desktop.open_file(&worker.kennel.log_path(&id)));
+                }),
+            }
+        }
+        self.tell(News::End);
+    }
+
+    /// Do something on a thread of its own.
+    fn aside(self: &Arc<Self>, work: impl FnOnce(&Self) + Send + 'static) {
+        let worker = Arc::clone(self);
+        if let Err(problem) = on_a_thread(move || work(&worker)) {
+            (self.emit)(Event::Problem(problem));
+        }
+    }
+
+    fn tell(&self, news: News) {
+        // Nobody listens any more when the window is closed.
+        let _ = self.news.send(news);
+    }
+
+    fn pick_folder(&self) {
+        // A second click does not open a second dialog.
+        if self.is_picking.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let event = self.desktop.pick_folder().map_or(Event::NoFolderDialog, Event::Picked);
+        self.is_picking.store(false, Ordering::Relaxed);
+        (self.emit)(event);
+    }
+
+    fn opened(&self, result: &Result<(), LaunchError>) {
+        if let Err(problem) = result {
+            (self.emit)(Event::Problem(self.shorten(&problem.to_string())));
+        }
+    }
+
+    /// Start a task, or put it behind the tasks that it has to wait for. A task that is there already is
+    /// not done twice.
+    fn line_up(self: &Arc<Self>, task: Task) {
+        let mut lines = lock(&self.lines);
+        let line = lines.iter_mut().find(|line| line.front().is_some_and(|first| excludes(first, &task)));
+        if let Some(line) = line {
+            if !line.contains(&task) {
+                line.push_back(task);
+            }
+            return;
+        }
+        lines.push(VecDeque::from([task.clone()]));
+        drop(lines);
+        let (worker, first) = (Arc::clone(self), task.clone());
+        if let Err(message) = on_a_thread(move || worker.work_off(first)) {
+            self.next_after(&task);
+            let failed = Outcome::Failed { message, last_lines: Vec::new(), offer: None };
+            self.tell(News::Ended(Box::new(Event::Ended(task, failed))));
+        }
+    }
+
+    /// Do a task, and then the ones that were asked for meanwhile.
+    fn work_off(&self, first: Task) {
+        let mut next = Some(first);
+        while let Some(task) = next {
+            (self.emit)(Event::Began(task.clone()));
+            let strays = lock(&self.strays).clone();
+            let mut outcome = outcome::of(&self.kennel, &strays, &task);
+            if let Outcome::Failed { message, .. } = &mut outcome {
+                *message = self.shorten(message);
+            }
+            // Out of the line before its end is told, so that it can be asked for again right after.
+            next = self.next_after(&task);
+            self.tell(News::Ended(Box::new(Event::Ended(task, outcome))));
+        }
+    }
+
+    /// Take a task that ended out of its line. Returns the one behind it.
+    fn next_after(&self, task: &Task) -> Option<Task> {
+        let mut lines = lock(&self.lines);
+        let place = lines.iter().position(|line| line.front() == Some(task))?;
+        let line = lines.get_mut(place)?;
+        line.pop_front();
+        let next = line.front().cloned();
+        if next.is_none() {
+            lines.swap_remove(place);
+        }
+        next
+    }
+
+    /// Write the home folder as `~`, as everywhere in the window.
+    fn shorten(&self, text: &str) -> String {
+        text.replace(&format!("{}/", self.home.display()), "~/")
+    }
+}
+
+fn on_a_thread(work: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    let thread = thread::Builder::new().name("worker".into()).spawn(work);
+    thread.map(drop).map_err(|error| format!("Your laptop can't start this now: {error}"))
+}
+
+/// Whether two tasks have to wait for each other, because they are about the same project, or are the same.
+fn excludes(one: &Task, other: &Task) -> bool {
+    match (one.project(), other.project()) {
+        (Some(one), Some(other)) => one == other,
+        _ => one == other,
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
