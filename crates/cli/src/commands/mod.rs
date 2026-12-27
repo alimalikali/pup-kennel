@@ -1,5 +1,6 @@
 //! One function per command.
 
+mod leftovers;
 mod show;
 
 use std::path::PathBuf;
@@ -18,5 +19,8 @@ pub fn run(args: Args, program: PathBuf, page: &mut Page) -> Result<(), Failure>
         None => show::everything(&parts, page),
         Some(Command::List(format)) => show::list(&parts, format, page),
         Some(Command::Ports(format)) => show::ports(&parts, format, page),
+        Some(Command::Status(format)) => show::status(&parts, format, page),
+        Some(Command::Leftovers { stop: true, .. }) => leftovers::stop(&parts, page),
+        Some(Command::Leftovers { format, .. }) => leftovers::list(&parts, format, page),
     }
 }

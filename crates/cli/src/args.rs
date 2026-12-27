@@ -19,6 +19,16 @@ pub enum Command {
     List(Format),
     /// Show every port in use and who holds it
     Ports(Format),
+    /// Show the laptop: processor, memory, disk, network, temperature, battery, and who uses the memory
+    Status(Format),
+    /// Show dev servers that were left running
+    Leftovers {
+        /// Stop them all
+        #[arg(long, conflicts_with = "json")]
+        stop: bool,
+        #[command(flatten)]
+        format: Format,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Options)]

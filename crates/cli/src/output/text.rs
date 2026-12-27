@@ -6,14 +6,18 @@ use std::{
 };
 
 use kennel_core::{
-    HolderKind, Origin, Overview, PortRow, ProjectState, ProjectView, Reach, Stray,
-    words::{ago, bytes, duration, exit_reason, one_line, percent},
+    Battery, BatteryState, HolderKind, Machine, Origin, Overview, Port, PortRow, ProjectState, ProjectView,
+    Reach, Stray, Usage,
+    words::{ago, bytes, duration, exit_reason, one_line, percent, rate},
 };
 
 use super::{
     page::Tone,
     table::{Cell, Table, number, text},
 };
+
+/// How many programs `kennel status` lists.
+const MOST_GROUPS: usize = 12;
 
 /// The saved projects. Processor use is shown only when it was measured.
 pub fn projects(overview: &Overview, home: &Path, with_processor: bool) -> Table {
@@ -140,6 +144,87 @@ fn holder(row: &PortRow) -> String {
         Some(label) if !label.is_empty() && !label.eq_ignore_ascii_case(&name) => format!("{name} ({label})"),
         _ => name,
     }
+}
+
+/// Such as `Port 3000 is free` or `Ports 3000, 3001 and 3002 are free`.
+pub fn free(ports: &[Port]) -> String {
+    match ports {
+        [port] => format!("Port {port} is free"),
+        ports => format!("Ports {} are free", listed(ports)),
+    }
+}
+
+/// Such as `3000, 3001 and 3002`.
+fn listed(ports: &[Port]) -> String {
+    let Some((last, first)) = ports.split_last() else { return String::new() };
+    let first: Vec<String> = first.iter().map(ToString::to_string).collect();
+    if first.is_empty() { last.to_string() } else { format!("{} and {last}", first.join(", ")) }
+}
+
+/// The laptop as a whole, one reading per line. What the laptop doesn't have is left out.
+pub fn readings(machine: &Machine) -> Table {
+    let mut table = Table::default();
+    let mut reading = |name: &str, value: String| {
+        table.row([text(name, Tone::Quiet), text(value, Tone::Plain)]);
+    };
+    reading("Processor", format!("{} of {} cores", percent(machine.cpu), machine.cores));
+    let used = |part: Usage| format!("{} of {} used", bytes(part.used), bytes(part.total));
+    reading("Memory", used(machine.memory));
+    if machine.swap.total > 0 {
+        reading("Swap", used(machine.swap));
+    }
+    let (disk, network) = (machine.disk_traffic, machine.network);
+    if machine.disk.total > 0 {
+        let free = format!("{} of {} free", bytes(machine.disk.free()), bytes(machine.disk.total));
+        reading("Disk", format!("{free}, {} read, {} written", rate(disk.incoming), rate(disk.outgoing)));
+    }
+    reading("Network", format!("{} in, {} out", rate(network.incoming), rate(network.outgoing)));
+    if let Some(degrees) = machine.temperature {
+        reading("Temperature", format!("{degrees:.0} °C"));
+    }
+    if let Some(battery) = machine.battery {
+        reading("Battery", charge(battery));
+    }
+    table
+}
+
+fn charge(battery: Battery) -> String {
+    let left = battery.left.map(duration);
+    let doing = match (battery.state, left) {
+        (BatteryState::Discharging, Some(left)) => format!(", {left} left"),
+        (BatteryState::Discharging, None) => String::new(),
+        (BatteryState::Charging, Some(left)) => format!(", full in {left}"),
+        (BatteryState::Charging, None) => ", charging".to_owned(),
+        (BatteryState::Idle, _) => ", plugged in".to_owned(),
+    };
+    let watts = battery.watts.filter(|watts| *watts >= 0.1);
+    let power = watts.map(|watts| format!(", {watts:.1} watts")).unwrap_or_default();
+    format!("{}%{doing}{power}", battery.percent)
+}
+
+/// Who uses the memory, the biggest first. The small ones share one line.
+pub fn groups(overview: &Overview) -> Table {
+    let mut table = Table::default();
+    let (shown, rest) = overview.groups.split_at(overview.groups.len().min(MOST_GROUPS));
+    let mut row = |name: String, tone, size, cpu, processes: usize| {
+        let processes = if processes == 1 { "1 process".into() } else { format!("{processes} processes") };
+        table.row([
+            text(name, tone),
+            memory(size, true),
+            processor(cpu, true),
+            number(processes, Tone::Quiet),
+        ]);
+    };
+    for group in shown {
+        row(one_line(&group.name), Tone::Strong, group.memory, group.cpu, group.processes);
+    }
+    if !rest.is_empty() {
+        let (size, cpu) =
+            (rest.iter().map(|group| group.memory).sum(), rest.iter().map(|group| group.cpu).sum());
+        let processes = rest.iter().map(|group| group.processes).sum();
+        row(format!("{} more", rest.len()), Tone::Plain, size, cpu, processes);
+    }
+    table
 }
 
 /// A path with `~` for the home folder.

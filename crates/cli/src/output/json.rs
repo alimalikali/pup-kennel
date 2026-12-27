@@ -4,7 +4,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kennel_core::{
-    HolderKind, Origin, Overview, PortRow, ProjectState, ProjectView, Reach, words::exit_reason,
+    AppGroup, Battery, BatteryState, GroupKind, HolderKind, Mood, Origin, Overview, PortRow, ProjectState,
+    ProjectView, Reach, Stray, Topic, Usage, words::exit_reason,
 };
 use serde::Serialize;
 
@@ -50,6 +51,83 @@ struct Port {
     stop_command: Option<String>,
 }
 
+/// The answer to `kennel leftovers --json`.
+#[derive(Debug, Serialize)]
+pub struct Leftovers {
+    leftovers: Vec<Leftover>,
+}
+
+#[derive(Debug, Serialize)]
+struct Leftover {
+    name: String,
+    folder: String,
+    command: String,
+    ports: Vec<u16>,
+    started_by: Option<String>,
+    since: u64,
+    memory: u64,
+    processor: f32,
+    processes: usize,
+}
+
+/// The answer to `kennel status --json`.
+#[derive(Debug, Serialize)]
+pub struct Status {
+    headline: Headline,
+    cores: u16,
+    processor: f32,
+    memory: Room,
+    swap: Room,
+    disk: Room,
+    disk_traffic: DiskTraffic,
+    network: Network,
+    temperature: Option<f32>,
+    battery: Option<Charge>,
+    groups: Vec<Group>,
+}
+
+#[derive(Debug, Serialize)]
+struct Headline {
+    mood: &'static str,
+    topic: &'static str,
+    text: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Room {
+    used: u64,
+    total: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct DiskTraffic {
+    read: u64,
+    written: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct Network {
+    received: u64,
+    sent: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct Charge {
+    percent: u8,
+    state: &'static str,
+    watts: Option<f32>,
+    seconds_left: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+struct Group {
+    name: String,
+    kind: &'static str,
+    memory: u64,
+    processor: f32,
+    processes: usize,
+}
+
 impl From<&Overview> for Projects {
     fn from(overview: &Overview) -> Self {
         Self { projects: overview.projects.iter().map(project).collect() }
@@ -59,6 +137,39 @@ impl From<&Overview> for Projects {
 impl From<&Overview> for Ports {
     fn from(overview: &Overview) -> Self {
         Self { ports: overview.ports.iter().map(port).collect() }
+    }
+}
+
+impl From<&Overview> for Leftovers {
+    fn from(overview: &Overview) -> Self {
+        let left_running = overview.strays.iter().filter(|stray| stray.left_running);
+        Self { leftovers: left_running.map(leftover).collect() }
+    }
+}
+
+impl From<&Overview> for Status {
+    fn from(overview: &Overview) -> Self {
+        let machine = &overview.machine;
+        let (disk, network) = (machine.disk_traffic, machine.network);
+        Self {
+            headline: headline(&overview.headline),
+            cores: machine.cores,
+            processor: tenths(machine.cpu),
+            memory: machine.memory.into(),
+            swap: machine.swap.into(),
+            disk: machine.disk.into(),
+            disk_traffic: DiskTraffic { read: disk.incoming, written: disk.outgoing },
+            network: Network { received: network.incoming, sent: network.outgoing },
+            temperature: machine.temperature.map(tenths),
+            battery: machine.battery.map(charge),
+            groups: overview.groups.iter().map(group).collect(),
+        }
+    }
+}
+
+impl From<Usage> for Room {
+    fn from(usage: Usage) -> Self {
+        Self { used: usage.used, total: usage.total }
     }
 }
 
@@ -105,6 +216,58 @@ fn port(row: &PortRow) -> Port {
     };
     let (holder, label) = (row.holder.name.clone(), row.label.clone());
     Port { port: row.port.get(), holder, kind, project, reach, label, stop_command }
+}
+
+fn leftover(stray: &Stray) -> Leftover {
+    Leftover {
+        name: stray.name.clone(),
+        folder: stray.dir.display().to_string(),
+        command: stray.command.clone(),
+        ports: numbers(&stray.ports),
+        started_by: started_by(&stray.origin),
+        since: seconds(stray.since),
+        memory: stray.memory,
+        processor: tenths(stray.cpu),
+        processes: stray.processes.len(),
+    }
+}
+
+fn headline(headline: &kennel_core::Headline) -> Headline {
+    let mood = match headline.mood {
+        Mood::Calm => "calm",
+        Mood::Watch => "watch",
+        Mood::Strained => "strained",
+    };
+    let topic = match headline.topic {
+        Topic::Memory => "memory",
+        Topic::Processor => "processor",
+        Topic::Heat => "heat",
+        Topic::Disk => "disk",
+        Topic::Battery => "battery",
+        Topic::LeftRunning => "left-running",
+    };
+    Headline { mood, topic, text: headline.text.clone() }
+}
+
+fn charge(battery: Battery) -> Charge {
+    let state = match battery.state {
+        BatteryState::Discharging => "discharging",
+        BatteryState::Charging => "charging",
+        BatteryState::Idle => "idle",
+    };
+    let seconds_left = battery.left.map(|time| time.as_secs());
+    Charge { percent: battery.percent, state, watts: battery.watts.map(tenths), seconds_left }
+}
+
+fn group(group: &AppGroup) -> Group {
+    let kind = match group.kind {
+        GroupKind::Project(_) => "project",
+        GroupKind::Stray(_) => "dev-server",
+        GroupKind::App => "app",
+        GroupKind::System => "system",
+    };
+    let (name, memory, processes) = (group.name.clone(), group.memory, group.processes);
+    Group { name, kind, memory, processor: tenths(group.cpu), processes }
 }
 
 /// The name of the tool or the place that started something. `None` when nobody knows.

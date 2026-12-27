@@ -21,14 +21,15 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
 
 /// What a look has to find out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Need {
+pub enum Need {
     /// What runs. One look is enough.
     WhatRuns,
     /// How much everything uses the processor, too.
     ProcessorUse,
 }
 
-fn look(parts: &Parts, need: Need) -> Result<Overview, Failure> {
+/// Look at the laptop, once or twice.
+pub fn look(parts: &Parts, need: Need) -> Result<Overview, Failure> {
     let mut monitor = parts.monitor()?;
     // The first look leaves out why projects ended, unless somebody asks for it.
     monitor.expect_failure();
@@ -87,7 +88,23 @@ pub fn ports(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failu
     Ok(())
 }
 
-fn print(answer: &impl Serialize, page: &mut Page) -> Result<(), Failure> {
+/// `kennel status`
+pub fn status(parts: &Parts, format: Format, page: &mut Page) -> Result<(), Failure> {
+    let overview = look(parts, Need::ProcessorUse)?;
+    if format.json {
+        return print(&json::Status::from(&overview), page);
+    }
+    page.line_in(&overview.headline.text, Tone::Strong);
+    page.gap();
+    text::readings(&overview.machine).write(page);
+    page.gap();
+    page.line_in("Who uses the memory", Tone::Quiet);
+    text::groups(&overview).write(page);
+    Ok(())
+}
+
+/// Print JSON.
+pub fn print(answer: &impl Serialize, page: &mut Page) -> Result<(), Failure> {
     let answer = serde_json::to_string_pretty(answer);
     page.line(answer.map_err(|error| Failure::new(Exit::Failed, error))?);
     Ok(())

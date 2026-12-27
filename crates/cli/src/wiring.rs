@@ -7,9 +7,14 @@ use std::{
     sync::Arc,
 };
 
-use kennel_core::{engine::Monitor, paths::Paths, store::ProjectStore, traits::Supervisor};
+use kennel_core::{
+    engine::{Kennel, Monitor},
+    paths::Paths,
+    store::ProjectStore,
+    traits::{Supervisor, SystemClock},
+};
 use kennel_probe::{KernelProbe, current_uid};
-use kennel_runner::SystemdSupervisor;
+use kennel_runner::{PidfdTerminator, SystemdSupervisor};
 
 use crate::exit::Failure;
 
@@ -26,6 +31,18 @@ impl Parts {
         let paths = Paths::from_env()?;
         let supervisor = Arc::new(SystemdSupervisor::new(&paths, program));
         Ok(Self { store: ProjectStore::new(&paths.store), supervisor, paths })
+    }
+
+    pub fn kennel(&self) -> Result<Kennel, Failure> {
+        Ok(Kennel::new(
+            self.store.clone(),
+            Arc::clone(&self.supervisor),
+            Arc::new(PidfdTerminator),
+            Box::new(KernelProbe::new()?),
+            Box::new(SystemClock::default()),
+            current_uid(),
+            self.paths.home.clone(),
+        ))
     }
 
     pub fn monitor(&self) -> Result<Monitor, Failure> {
