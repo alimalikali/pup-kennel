@@ -211,7 +211,8 @@ fn containers_must_stay_in_front() {
         ("docker compose up -d", "-d"),
         ("docker compose -f dev.yml up --build web --detach", "--detach"),
         ("docker-compose up -d", "-d"),
-        ("cd api && podman compose up -d && npm run dev", "-d"),
+        ("cd api && podman compose up -d", "-d"),
+        ("npm run build; docker compose up -d;", "-d"),
         ("docker run --rm -d nginx", "-d"),
         ("docker run -p 8080:80 --name web -d nginx", "-d"),
         ("docker run -dp 127.0.0.1:3000:3000 getting-started", "-d"),
@@ -227,6 +228,9 @@ fn containers_must_stay_in_front() {
         "docker run mailhog -d",
         "docker run -e d -v a:b worker date -d now",
         "docker compose up && node a.js -d",
+        // The database runs in the background, and what comes last stays in front.
+        "docker compose up -d && npm run dev",
+        "docker compose up -d db; docker compose logs -f",
     ] {
         add(command).unwrap_or_else(|error| panic!("{command}: {error}"));
     }
