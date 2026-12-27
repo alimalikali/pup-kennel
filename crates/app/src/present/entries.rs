@@ -94,7 +94,8 @@ fn project(view: &ProjectView, running: &[Task], home: &Path, now: SystemTime) -
             (Metal::Project, Tone::Awake, line)
         }
         ProjectState::Asleep => {
-            let line = match port {
+            // Only a port that it holds wakes it, not the saved one.
+            let line = match view.ports.first() {
                 Some(port) => ("Asleep".to_owned(), format!(", wakes when you open localhost:{port}")),
                 None => with_command("Asleep"),
             };
@@ -399,6 +400,8 @@ mod tests {
 
         portless.projects[0].state = ProjectState::Asleep;
         assert_eq!(line(&entries(&portless, &[])[0]), "Asleep, npm run dev");
+        portless.projects[0].project.port = Some(port(3000));
+        assert_eq!(line(&entries(&portless, &[])[0]), "Asleep, npm run dev", "it listens nowhere");
     }
 
     #[test]
