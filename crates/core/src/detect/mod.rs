@@ -8,6 +8,7 @@ mod root;
 mod scripts;
 mod settings;
 mod steps;
+mod suggest;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -15,8 +16,7 @@ mod tools;
 pub use name::project_name;
 pub use port::port_of;
 pub use root::project_root;
-
-use std::path::Path;
+pub use suggest::suggest;
 
 use crate::Draft;
 
@@ -27,11 +27,4 @@ pub struct Suggestion {
     pub draft: Draft,
     /// Other commands the folder offers, best first, such as the other scripts in `package.json`.
     pub other_commands: Vec<String>,
-}
-
-/// Look at a folder that somebody wants to add.
-///
-/// It reads a few small files and never runs anything.
-pub fn suggest(_dir: &Path) -> Suggestion {
-    todo!("detect")
 }

@@ -390,3 +390,159 @@ fn a_compose_file_says_which_port_it_opens() {
     assert_eq!(port_in(&[("x/compose.yaml", web)], "docker compose up -d && node server.js"), None);
     assert_eq!(port_in(&[("x/compose.yaml", web)], "node server.js"), None);
 }
+
+/// What Kennel suggests for the folder `x` of a pretend home with these files.
+fn suggestion(files: &[(&str, &str)]) -> Suggestion {
+    let home = home(files);
+    suggest(&home.path().join("x"))
+}
+
+#[test]
+fn a_suggestion_is_complete() {
+    let package =
+        r#"{"name": "@acme/ledgerly", "scripts": {"dev": "next dev -p 4000", "build": "next build"}}"#;
+    let home = home(&[("x/package.json", package)]);
+    let dir = home.path().join("x");
+    let draft = Draft {
+        name: "ledgerly".into(),
+        dir: dir.clone(),
+        command: "npm run dev".into(),
+        port: Port::try_from(4000).ok(),
+        auto_sleep_minutes: None,
+    };
+    assert_eq!(suggest(&dir), Suggestion { draft, other_commands: Vec::new() });
+}
+
+#[test]
+fn a_folder_that_says_nothing_gets_only_a_name() {
+    for files in [&[("x/notes.txt", "")][..], &[("x/package.json", "{broken")], &[("y/a", "")]] {
+        let suggestion = suggestion(files);
+        assert_eq!(suggestion.draft.name, "x");
+        assert_eq!((suggestion.draft.command.as_str(), suggestion.draft.port), ("", None));
+        assert_eq!(suggestion.other_commands, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn scripts_come_in_a_useful_order() {
+    let package = scripts(&[
+        ("build", "vite build"),
+        ("preview", "vite preview"),
+        ("start", "node server.js"),
+        ("dev", "vite"),
+        ("start:dev", "vite --mode dev"),
+        ("storybook", "storybook dev -p 6006"),
+        ("everything", "run-p start storybook"),
+        ("test", "vitest"),
+        ("bad; rm -rf ~", "vite"),
+        ("-g", "vite"),
+    ]);
+    let suggestion = suggestion(&[("x/package.json", &package)]);
+    assert_eq!(suggestion.draft.command, "npm run dev");
+    assert_eq!(
+        suggestion.other_commands,
+        ["npm run start:dev", "npm run start", "npm run preview", "npm run everything", "npm run storybook"]
+    );
+}
+
+#[test]
+fn the_package_manager_is_the_one_the_project_uses() {
+    let package = scripts(&[("dev", "vite"), ("server", "nodemon api.js")]);
+    let with_field = r#"{"packageManager": "pnpm@10.1.0+sha512.abc", "scripts": {"dev": "vite"}}"#;
+    for (files, command) in [
+        (vec![], "npm run dev"),
+        (vec![("x/package-lock.json", "")], "npm run dev"),
+        (vec![("x/pnpm-lock.yaml", "")], "pnpm dev"),
+        (vec![("x/yarn.lock", "")], "yarn dev"),
+        (vec![("x/bun.lock", "")], "bun run dev"),
+        (vec![("x/bun.lockb", "")], "bun run dev"),
+        (vec![("x/package.json", with_field), ("x/yarn.lock", "")], "pnpm dev"),
+        // A part of a bigger project, whose lock file is further up.
+        (vec![("pnpm-lock.yaml", ""), (".git/HEAD", "")], "pnpm dev"),
+        (vec![("package.json", with_field), (".git/HEAD", "")], "pnpm dev"),
+        (vec![("pnpm-lock.yaml", ""), ("x/.git/HEAD", "")], "npm run dev"),
+    ] {
+        let mut all = vec![("x/package.json", package.as_str())];
+        all.extend(&files);
+        assert_eq!(suggestion(&all).draft.command, command, "{files:?}");
+    }
+    // `pnpm server` is a command of pnpm itself, so other names need `run`.
+    let pnpm = suggestion(&[("x/package.json", &package), ("x/pnpm-lock.yaml", "")]);
+    assert_eq!(pnpm.other_commands, ["pnpm run server"]);
+}
+
+#[test]
+fn every_kind_of_project_gets_its_command() {
+    let compose = "services:\n  web:\n    ports:\n      - 8080:80\n";
+    for (files, command, port) in [
+        (vec![("compose.yaml", compose)], "docker compose up", Some(8080)),
+        (vec![("manage.py", "")], "python3 manage.py runserver", Some(8000)),
+        (
+            vec![("manage.py", ""), (".venv/bin/python", "")],
+            ".venv/bin/python manage.py runserver",
+            Some(8000),
+        ),
+        (vec![("manage.py", ""), ("venv/bin/python", "")], "venv/bin/python manage.py runserver", Some(8000)),
+        (
+            vec![("requirements.txt", "# api\nfastapi[standard]>=0.1 # web\n"), ("main.py", "")],
+            "python3 -m uvicorn main:app --reload",
+            Some(8000),
+        ),
+        (
+            vec![
+                ("pyproject.toml", "[project]\ndependencies = [\"uvicorn\", \"FastAPI>=0.1\"]"),
+                ("app.py", ""),
+            ],
+            "python3 -m uvicorn app:app --reload",
+            Some(8000),
+        ),
+        (
+            vec![("pyproject.toml", "[tool.poetry.dependencies]\nflask = \"^3\""), ("app.py", "")],
+            "python3 -m flask --app app run --debug",
+            Some(5000),
+        ),
+        (vec![("requirements.txt", "flask-login\n"), ("app.py", "")], "", None),
+        (vec![("requirements.txt", "flask\n")], "", None),
+        (
+            vec![("artisan", ""), ("package.json", r#"{"scripts": {"dev": "vite"}}"#)],
+            "php artisan serve",
+            Some(8000),
+        ),
+        (vec![("bin/rails", ""), ("config.ru", "")], "bin/rails server", Some(3000)),
+        (vec![("config.ru", "")], "bundle exec rackup", Some(9292)),
+        (vec![("mix.exs", "{:phoenix, \"~> 1.8\"}")], "mix phx.server", Some(4000)),
+        (vec![("mix.exs", "{:plug, \"~> 1.8\"}")], "", None),
+        (vec![("deno.jsonc", "{\"tasks\": {\"dev\": \"vite\"}} // tasks")], "deno task dev", Some(5173)),
+        (vec![("Cargo.toml", "[package]\nname = \"a\""), ("src/main.rs", "")], "cargo run", None),
+        (vec![("Cargo.toml", "[package]\nname = \"a\"\n[[bin]]\nname = \"b\"")], "cargo run", None),
+        (vec![("Cargo.toml", "[package]\nname = \"a\""), ("src/lib.rs", "")], "", None),
+        (vec![("Cargo.toml", "[workspace]"), ("src/main.rs", "")], "", None),
+        (vec![("go.mod", ""), ("main.go", ""), (".env", "PORT=8090")], "go run .", Some(8090)),
+        (vec![("go.mod", "")], "", None),
+        (vec![("hugo.toml", "")], "hugo server", Some(1313)),
+        (vec![("_config.yml", "")], "bundle exec jekyll serve", Some(4000)),
+        (vec![("Makefile", "dev := 1\nbuild:\n\tx\nrun: build\n\t./x")], "make run", None),
+        (vec![("Makefile", ".PHONY: dev\ndev: build\n")], "make dev", None),
+        (vec![("Makefile", "all:\n\techo dev: run:\n")], "", None),
+    ] {
+        let paths: Vec<String> = files.iter().map(|(name, _)| format!("x/{name}")).collect();
+        let files: Vec<_> =
+            paths.iter().map(String::as_str).zip(files.iter().map(|(_, text)| *text)).collect();
+        let draft = suggestion(&files).draft;
+        assert_eq!((draft.command.as_str(), draft.port.map(Port::get)), (command, port), "{files:?}");
+    }
+}
+
+#[test]
+fn containers_come_first_unless_a_script_starts_the_project() {
+    let commands = |package: &str| {
+        let Suggestion { draft, other_commands } =
+            suggestion(&[("x/compose.yaml", ""), ("x/package.json", package), ("x/hugo.toml", "")]);
+        [vec![draft.command], other_commands].concat()
+    };
+    let (containers, hugo) = ("docker compose up", "hugo server");
+    assert_eq!(commands(&scripts(&[("dev", "node a.js")])), ["npm run dev", hugo, containers]);
+    assert_eq!(commands(&scripts(&[("start", "ng serve")])), ["npm run start", hugo, containers]);
+    assert_eq!(commands(&scripts(&[("start", "node a.js")])), [containers, "npm run start", hugo]);
+    assert_eq!(commands("{}"), [containers, hugo]);
+}

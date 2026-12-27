@@ -77,6 +77,7 @@ const TOOLS: &[Tool] = &[
     tool("mkdocs", &["serve"], 8000, &[]),
     tool("artisan", &["serve"], 8000, &[]),
     tool("rails", &["server", "s"], 3000, &[Environment]),
+    tool("rackup", &[ANY], 9292, &[]),
     tool("jekyll", &["serve", "server", "s"], 4000, &[]),
     tool("mix", &["phx.server"], 4000, &[]),
     tool("hugo", &["server", "serve"], 1313, &[]),
