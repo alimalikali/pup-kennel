@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use kennel_core::{Listener, Port, ProcessKey, traits::Probe};
+use kennel_core::{Agent, Listener, Port, ProcessKey, traits::Probe};
 use kennel_probe::{KernelProbe, current_uid};
 
 /// A child that ends with the test.
@@ -126,4 +126,33 @@ fn counts_visitors_but_not_their_own_end() {
     drop((visitors, answered));
     assert_eq!(count(), [0, 0]);
     assert!(probe.visitors(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn details_hold_the_mark_of_an_ai_tool_and_nothing_else_of_the_environment() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let child = Helper::start(
+        Command::new("sleep")
+            .arg("60")
+            .current_dir(folder.path())
+            .env_clear()
+            .env("DATABASE_PASSWORD", "hunter2-secret")
+            .env("CURSOR_AGENT", "session-secret"),
+    );
+    let mut probe = look();
+    let key = key(&probe, child.0.id());
+    let details = probe.details(key).unwrap();
+    assert_eq!(details.args, ["sleep", "60"]);
+    assert!(details.exe.as_ref().unwrap().is_absolute(), "{details:?}");
+    assert_eq!(details.cwd.as_deref(), Some(folder.path().canonicalize().unwrap().as_path()));
+    assert_eq!(details.agent, Some(Agent::Cursor));
+    let printed = format!("{details:?} {:?}", probe.snapshot().process(key.pid));
+    for hidden in ["DATABASE", "hunter2", "CURSOR_AGENT", "session-secret"] {
+        assert!(!printed.contains(hidden), "{printed}");
+    }
+
+    drop(child);
+    assert_eq!(probe.details(key), None);
+    probe.refresh().unwrap();
+    assert_eq!(probe.details(key), None);
 }

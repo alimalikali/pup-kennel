@@ -14,6 +14,7 @@ use kennel_core::{
 use crate::{
     cgroups::Cgroups,
     current_uid,
+    details::Details,
     holders::Holders,
     processes::ProcessTable,
     sock_diag::{CONNECTED, LISTENING, Socket},
@@ -36,6 +37,7 @@ pub struct KernelProbe {
     sockets: RefCell<Sockets>,
     cgroups: Cgroups,
     holders: Holders,
+    details: RefCell<Details>,
     rated_at: Option<Instant>,
 }
 
@@ -59,6 +61,7 @@ impl KernelProbe {
             sockets: RefCell::new(Sockets::new(&roots.proc).map_err(failed)?),
             cgroups: Cgroups::new(&roots.cgroup),
             holders: Holders::new(&roots.proc, current_uid()).map_err(failed)?,
+            details: RefCell::new(Details::new(&roots.proc).map_err(failed)?),
             rated_at: None,
         })
     }
@@ -102,6 +105,7 @@ impl Probe for KernelProbe {
         self.processes
             .refresh(&mut self.snapshot.processes, elapsed)
             .map_err(|source| ProbeError { what: "the list of processes", source })?;
+        self.details.get_mut().keep_only(&self.snapshot.processes);
         self.read_listeners()?;
         self.snapshot.taken_at = SystemTime::now();
         Ok(())
@@ -111,8 +115,8 @@ impl Probe for KernelProbe {
         &self.snapshot
     }
 
-    fn details(&self, _process: ProcessKey) -> Option<Arc<ProcessDetails>> {
-        None
+    fn details(&self, process: ProcessKey) -> Option<Arc<ProcessDetails>> {
+        self.details.borrow_mut().of(process)
     }
 
     fn visitors(&self, ports: &[Port]) -> Result<BTreeMap<Port, u32>, ProbeError> {

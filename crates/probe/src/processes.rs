@@ -5,7 +5,7 @@ use std::{
     io, mem,
     os::{fd::OwnedFd, unix::fs::FileExt},
     path::Path,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use kennel_core::{Process, ProcessKey};
@@ -13,12 +13,12 @@ use rustix::{
     fs::{AtFlags, CWD, statat},
     param::{clock_ticks_per_second, page_size},
     process::{Resource, getrlimit},
-    time::{ClockId, clock_gettime},
 };
 
 use crate::{
     files::{list_numbers, number, open_file, open_folder},
     stat::Stat,
+    ticks::moment,
 };
 
 /// `statm` is read again only when the memory of a process moved by more than this.
@@ -145,7 +145,7 @@ impl ProcessTable {
             has_terminal: stat.has_terminal,
             uid,
             name: readable(stat.name).into(),
-            started_at: started_at(stat.start_ticks),
+            started_at: moment(stat.start_ticks),
             cpu: 0.0,
             resident: 0,
             shared: 0,
@@ -191,13 +191,6 @@ fn readable(name: &[u8]) -> Cow<'_, str> {
         return name.replace(char::is_control, "\u{fffd}").into();
     }
     name
-}
-
-fn started_at(start_ticks: u64) -> SystemTime {
-    let since_boot = clock_gettime(ClockId::Boottime);
-    let since_boot = Duration::new(since_boot.tv_sec.max(0) as u64, since_boot.tv_nsec as u32);
-    let start = Duration::from_millis(start_ticks.saturating_mul(1000) / clock_ticks_per_second().max(1));
-    SystemTime::now() - since_boot.saturating_sub(start)
 }
 
 #[cfg(test)]
