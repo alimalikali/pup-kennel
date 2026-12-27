@@ -1,7 +1,5 @@
 //! The Pup Kennel window.
 
-#![allow(dead_code)] // Only while the parts are put together.
-
 #[cfg(feature = "demo")]
 mod demo;
 mod messages;
@@ -14,15 +12,81 @@ mod ui {
     slint::include_modules!();
 }
 
-use std::process::ExitCode;
+use std::{
+    env,
+    error::Error,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, mpsc},
+    thread,
+};
+
+use kennel_core::{
+    engine::{Kennel, Monitor},
+    paths::Paths,
+    store::ProjectStore,
+    traits::{Supervisor, SystemClock},
+};
+use kennel_probe::{KernelProbe, current_uid};
+use kennel_runner::{PidfdTerminator, SystemdSupervisor};
+
+use shell::instance::{Claim, claim};
 
 fn main() -> ExitCode {
+    let argument = env::args().nth(1);
     #[cfg(feature = "demo")]
-    if std::env::args().nth(1).as_deref() == Some("--demo") {
-        return demo::main(std::env::args().skip(2));
+    if argument.as_deref() == Some("--demo") {
+        return demo::main(env::args().skip(2));
     }
-    eprintln!(
-        "The window is not connected to the laptop yet. Build it with `--features demo` and start it with `--demo`."
+    if argument.as_deref() == Some("--version") {
+        println!("pup-kennel {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    match open() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(problem) => {
+            eprintln!("{problem}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn open() -> Result<(), Box<dyn Error>> {
+    let paths = Paths::from_env()?;
+    // The app can be started again before this window is there.
+    let (show, shown) = mpsc::channel();
+    let _guard = match claim(&paths, move || {
+        let _ = show.send(());
+    }) {
+        Ok(Claim::First(guard)) => Some(guard),
+        Ok(Claim::Second) => return Ok(()),
+        // Two windows are better than none.
+        Err(_) => None,
+    };
+    let (uid, home) = (current_uid(), paths.home.clone());
+    let supervisor: Arc<dyn Supervisor> = Arc::new(SystemdSupervisor::new(&paths, kennel_program()));
+    let kennel = Kennel::new(
+        ProjectStore::new(&paths.store),
+        Arc::clone(&supervisor),
+        Arc::new(PidfdTerminator),
+        Box::new(KernelProbe::new()?),
+        Box::new(SystemClock::default()),
+        uid,
+        home.clone(),
     );
-    ExitCode::FAILURE
+    let store = ProjectStore::new(&paths.store);
+    let monitor = Monitor::new(Box::new(KernelProbe::new()?), supervisor, store, uid, home.clone());
+    let options = window::Options { home: home.clone() };
+    let start = |emit: window::Emit| {
+        let to_front = Arc::clone(&emit);
+        thread::spawn(move || shown.iter().for_each(|()| to_front(messages::Event::Show)));
+        shell::worker::spawn(Arc::new(kennel), monitor, home, emit)
+    };
+    Ok(window::run(start, options)?)
+}
+
+/// The command beside this program, for systemd to run. After an update, the path of a running program ends
+/// in ` (deleted)`.
+fn kennel_program() -> PathBuf {
+    env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/bin/pup-kennel")).with_file_name("kennel")
 }
