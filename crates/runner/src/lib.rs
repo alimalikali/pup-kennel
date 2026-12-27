@@ -2,4 +2,6 @@
 //! Kennel did not start.
 
 mod cgroup;
+mod log;
 mod names;
+mod screen;
