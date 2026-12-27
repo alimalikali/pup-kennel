@@ -18,6 +18,8 @@ file disagree, one of them has a bug.
 | No network calls, no telemetry | nothing leaves the laptop |
 | Closing the app stops nothing | systemd runs the projects, not the window |
 
+`tests/speed/run.sh` measures the first four with the finished window, also in CI.
+
 ## Parts
 
 ```text

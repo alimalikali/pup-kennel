@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "tests/speed"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +29,7 @@ tempfile = "3.27"
 thiserror = "2.0"
 toml = "1.2"
 unicode-width = "0.2"
+x11rb = "0.13"
 zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 
 [workspace.lints.rust]
