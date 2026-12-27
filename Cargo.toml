@@ -20,7 +20,7 @@ rustix = { version = "1.1", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 png = "0.18"
-slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "system-tray", "unstable-fontique-012", "unstable-winit-030"] }
+slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "system-tray", "unstable-fontique-012", "unstable-winit-030"] }
 slint-build = "1.19"
 tempfile = "3.27"
 thiserror = "2.0"

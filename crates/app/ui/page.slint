@@ -11,11 +11,14 @@ export component Readings inherits FlexboxLayout {
 
     for reading in root.readings: HorizontalLayout {
         height: 21px;
+        accessible-role: text;
+        accessible-label: reading.name + " " + reading.value;
         Text {
             text: reading.name + " ";
             color: Theme.mist;
             font-size: 15.5px;
             vertical-alignment: center;
+            accessible-role: none;
         }
         Text {
             text: reading.value;
@@ -23,6 +26,7 @@ export component Readings inherits FlexboxLayout {
             font-size: 15.5px;
             font-weight: 500;
             vertical-alignment: center;
+            accessible-role: none;
         }
         if reading.line != "": Rectangle {
             width: 72px;
@@ -143,6 +147,7 @@ component PortCell inherits Rectangle {
             font-size: 17px;
             font-weight: 600;
             vertical-alignment: center;
+            accessible-role: none;
         }
         Text {
             text: root.item.holder;
@@ -152,6 +157,7 @@ component PortCell inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 0;
+            accessible-role: none;
         }
         Rectangle { width: 10px; }
         Text {
@@ -162,6 +168,7 @@ component PortCell inherits Rectangle {
             vertical-alignment: center;
             min-width: self.preferred-width;
             horizontal-stretch: 1;
+            accessible-role: none;
         }
     }
 

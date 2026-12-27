@@ -181,6 +181,7 @@ export component Tag inherits Rectangle {
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
+        accessible-role: none;
     }
 }
 
@@ -199,6 +200,7 @@ export component Heading inherits HorizontalLayout {
         font-weight: 600;
         vertical-alignment: center;
         horizontal-stretch: 0;
+        accessible-label: root.note == "" ? root.text : root.text + ". " + root.note;
     }
 
     Text {
@@ -208,6 +210,7 @@ export component Heading inherits HorizontalLayout {
         vertical-alignment: center;
         horizontal-stretch: 1;
         overflow: elide;
+        accessible-role: none;
     }
 
     @children

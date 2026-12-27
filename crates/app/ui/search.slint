@@ -138,6 +138,7 @@ export component Answers inherits Rectangle {
                     font-weight: 500;
                     horizontal-alignment: left;
                     overflow: elide;
+                    accessible-role: none;
                 }
                 if answer.detail != "": Text {
                     text: answer.detail;
@@ -145,6 +146,7 @@ export component Answers inherits Rectangle {
                     font-size: 15px;
                     horizontal-alignment: left;
                     overflow: elide;
+                    accessible-role: none;
                 }
             }
 
