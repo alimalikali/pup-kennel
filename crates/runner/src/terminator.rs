@@ -271,16 +271,31 @@ mod tests {
         assert!(!shell.is_running());
     }
 
+    /// A process that somebody else started, by its number.
+    fn key_of(pid: u32) -> ProcessKey {
+        let line = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let behind_name = &line[line.rfind(')').unwrap() + 2..];
+        ProcessKey { pid, start_ticks: behind_name.split(' ').nth(19).unwrap().parse().unwrap() }
+    }
+
+    #[test]
+    fn a_process_of_another_user_is_named_and_then_nothing_ends() {
+        if rustix::process::geteuid().is_root() {
+            println!("skipped, because root may end everything");
+            return;
+        }
+        let mut shell = Shell::with("");
+        let error = PidfdTerminator.terminate(&[shell.key(), key_of(1)], LONG).unwrap_err();
+        assert!(matches!(error, TerminateError::NotAllowed(1)), "{error:?}");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(shell.is_running());
+    }
+
     #[test]
     fn refuses_to_end_what_kennel_runs_in_and_then_ends_nothing() {
         let mut shell = Shell::with("");
-        let start = |pid: u32| {
-            let line = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-            line[line.rfind(')').unwrap() + 2..].split(' ').nth(19).unwrap().parse().unwrap()
-        };
         for pid in [1, std::process::id(), std::os::unix::process::parent_id()] {
-            let forbidden = ProcessKey { pid, start_ticks: start(pid) };
-            let error = PidfdTerminator.terminate(&[shell.key(), forbidden], LONG).unwrap_err();
+            let error = PidfdTerminator.terminate(&[shell.key(), key_of(pid)], LONG).unwrap_err();
             assert!(error.to_string().contains(&pid.to_string()), "{error}");
         }
         std::thread::sleep(Duration::from_millis(100));

@@ -49,8 +49,11 @@ pub struct SystemdSupervisor {
 }
 
 impl SystemdSupervisor {
-    /// `kennel` is the program that `kennel watch` runs from. The connection to systemd is made when it
-    /// is needed first.
+    /// `kennel` is the program that systemd runs as `kennel watch` while a project sleeps, and as
+    /// `kennel wake --all` when that has ended, whatever ended it. The first one must hold a
+    /// [`crate::WatcherLock`].
+    ///
+    /// The connection to systemd is made when it is needed first.
     pub fn new(paths: &Paths, kennel: PathBuf) -> Self {
         Self {
             paths: paths.clone(),
