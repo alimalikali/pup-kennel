@@ -15,6 +15,7 @@ mod ui {
 use std::{
     env,
     error::Error,
+    fs,
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, mpsc},
@@ -63,7 +64,9 @@ fn open() -> Result<(), Box<dyn Error>> {
         // Two windows are better than none.
         Err(_) => None,
     };
-    let (uid, home) = (current_uid(), paths.home.clone());
+    let uid = current_uid();
+    // Linux names the folder of a process without links, so a home folder that is one would match nothing.
+    let home = fs::canonicalize(&paths.home).unwrap_or_else(|_| paths.home.clone());
     let supervisor: Arc<dyn Supervisor> = Arc::new(SystemdSupervisor::new(&paths, kennel_program()));
     let kennel = Kennel::new(
         ProjectStore::new(&paths.store),
