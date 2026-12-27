@@ -9,7 +9,7 @@ use slint::{
         winit::{
             event::{ElementState, WindowEvent},
             keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
-            window::{UserAttentionType, Window},
+            window::{Theme, UserAttentionType, Window},
         },
     },
 };
@@ -30,7 +30,7 @@ enum Shortcut {
 pub fn connect(screen: &Rc<Screen>) {
     let screen_of = Rc::downgrade(screen);
     let mut modifiers = ModifiersState::empty();
-    screen.app.window().on_winit_window_event(move |_, event| {
+    screen.app.window().on_winit_window_event(move |window, event| {
         let Some(screen) = screen_of.upgrade() else { return EventResult::Propagate };
         match event {
             WindowEvent::ModifiersChanged(now) => modifiers = now.state(),
@@ -47,6 +47,7 @@ pub fn connect(screen: &Rc<Screen>) {
                 }
             }
             WindowEvent::Focused(_) | WindowEvent::Occluded(_) | WindowEvent::Resized(_) => {
+                window.with_winit_window(darken_title_bar);
                 screen.look_around();
             }
             _ => {}
@@ -65,6 +66,13 @@ fn shortcut(key: &Key, place: PhysicalKey, modifiers: ModifiersState) -> Option<
         _ => place == PhysicalKey::Code(KeyCode::KeyK),
     };
     (is_k && modifiers == ModifiersState::CONTROL).then_some(Shortcut::Search)
+}
+
+/// The window is dark, so its title bar is dark too, whatever the desktop prefers.
+fn darken_title_bar(window: &Window) {
+    if window.theme() != Some(Theme::Dark) {
+        window.set_theme(Some(Theme::Dark));
+    }
 }
 
 /// End the app. The projects keep running.
