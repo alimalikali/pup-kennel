@@ -1,17 +1,24 @@
 //! Guess how to run a project from the files in its folder.
 
+mod compose;
 mod files;
 mod name;
+mod port;
 mod root;
+mod scripts;
+mod settings;
+mod steps;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 pub use name::project_name;
+pub use port::port_of;
 pub use root::project_root;
 
 use std::path::Path;
 
-use crate::{Draft, Port};
+use crate::Draft;
 
 /// What a folder says about itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,10 +33,5 @@ pub struct Suggestion {
 ///
 /// It reads a few small files and never runs anything.
 pub fn suggest(_dir: &Path) -> Suggestion {
-    todo!("detect")
-}
-
-/// The port that a command will listen on, if its options or the folder's files say so.
-pub fn port_of(_command: &str, _dir: &Path) -> Option<Port> {
     todo!("detect")
 }

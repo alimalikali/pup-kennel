@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::Path,
 };
 
@@ -15,6 +15,11 @@ pub(super) fn text(path: &Path) -> Option<String> {
     open(path)?.read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
+}
+
+/// The first line of a small file that `pick` has an answer for. The other lines are not kept.
+pub(super) fn pick_line<T>(path: &Path, pick: impl Fn(&str) -> Option<T>) -> Option<T> {
+    BufReader::new(open(path)?).lines().map_while(Result::ok).find_map(|line| pick(&line))
 }
 
 /// The value in a small JSON file. Comments in it are allowed.

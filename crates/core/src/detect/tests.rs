@@ -3,6 +3,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 use tempfile::TempDir;
 
 use super::*;
+use crate::Port;
 
 /// A pretend home folder with these files in it.
 fn home(files: &[(&str, &str)]) -> TempDir {
@@ -156,4 +157,236 @@ fn a_folder_without_permission_is_no_trouble() {
     assert_eq!(project_name(&shut), expected);
     project_root(&shut, home.path());
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// The port of a command in the folder `x` of a pretend home with these files.
+fn port_in(files: &[(&str, &str)], command: &str) -> Option<u16> {
+    let home = home(files);
+    port_of(command, &home.path().join("x")).map(Port::get)
+}
+
+fn scripts(list: &[(&str, &str)]) -> String {
+    let scripts: serde_json::Map<_, _> =
+        list.iter().map(|(name, command)| ((*name).to_owned(), (*command).into())).collect();
+    serde_json::json!({ "scripts": scripts }).to_string()
+}
+
+#[test]
+fn a_port_in_the_command_counts_first() {
+    for (command, port) in [
+        ("next dev --port 4000", 4000),
+        ("next dev --port=4000", 4000),
+        ("next dev -p 4000", 4000),
+        ("next dev -p4000", 4000),
+        ("next dev -p \"4000\"", 4000),
+        ("next dev -p ${PORT:-4000}", 4000),
+        ("PORT=4000 npm start", 4000),
+        ("cross-env NODE_ENV=dev PORT='4000' react-scripts start", 4000),
+        ("cd api && gunicorn -b 0.0.0.0:8001 main:app", 8001),
+        ("go run . --listen=:8001", 8001),
+        ("php -S localhost:8001 -t public", 8001),
+        ("python manage.py runserver 8001", 8001),
+        ("python manage.py runserver 0.0.0.0:8001", 8001),
+        ("python manage.py runserver 0:8001", 8001),
+        ("python manage.py runserver [::]:8001", 8001),
+        ("python3 -m http.server 9000", 9000),
+        ("streamlit run app.py --server.port 8600", 8600),
+        ("docker run --rm -p 8080:80 nginx", 8080),
+        ("docker run -dp 127.0.0.1:8080:80 nginx", 8080),
+        ("sh -c 'cd web; vite --port 4000'", 4000),
+    ] {
+        assert_eq!(port_in(&[], command), Some(port), "{command}");
+    }
+}
+
+#[test]
+fn numbers_that_are_no_port_are_left_alone() {
+    for command in [
+        "",
+        "node server.js",
+        "node --port",
+        "node server.js --port abc",
+        "node server.js --port 0",
+        "node server.js --port 99999",
+        "node server.js --workers 4",
+        "node --inspect=127.0.0.1:9229 server.js",
+        "npx browser-sync start --proxy localhost:4000",
+        "DATABASE_URL=postgres://localhost:5432/x node server.js",
+        "cargo run -p server",
+        "npm run missing",
+    ] {
+        assert_eq!(port_in(&[], command), None, "{command}");
+    }
+}
+
+#[test]
+fn known_tools_have_a_usual_port() {
+    for (command, port) in [
+        ("next dev --turbopack", 3000),
+        ("next", 3000),
+        ("nuxt dev", 3000),
+        ("react-scripts start", 3000),
+        ("nest start --watch", 3000),
+        ("bin/rails server", 3000),
+        ("bundle exec rails s", 3000),
+        ("remix dev", 3000),
+        ("docusaurus start", 3000),
+        ("vite", 5173),
+        ("vite dev --host 0.0.0.0", 5173),
+        ("npx vite@latest", 5173),
+        ("./node_modules/.bin/vite", 5173),
+        ("remix vite:dev", 5173),
+        ("vite preview", 4173),
+        ("vite build && vite preview", 4173),
+        ("astro dev", 4321),
+        ("ng serve", 4200),
+        ("vue-cli-service serve", 8080),
+        ("webpack-dev-server --hot", 8080),
+        ("webpack serve", 8080),
+        ("npx @11ty/eleventy --serve", 8080),
+        ("gatsby develop", 8000),
+        ("python manage.py runserver", 8000),
+        (".venv/bin/python manage.py runserver", 8000),
+        ("uvicorn main:app --reload", 8000),
+        ("python -m uvicorn main:app", 8000),
+        ("fastapi dev main.py", 8000),
+        ("php artisan serve", 8000),
+        ("python3 -m http.server", 8000),
+        ("flask run", 5000),
+        ("python -m flask --app main run --debug", 5000),
+        ("expo start", 8081),
+        ("storybook dev", 6006),
+        ("hugo server -D", 1313),
+        ("bundle exec jekyll serve", 4000),
+        ("iex -S mix phx.server", 4000),
+        ("wrangler dev", 8787),
+        ("parcel src/index.html", 1234),
+        ("concurrently 'node api.js' 'vite --host'", 5173),
+        ("dotenv -e .env.local -- next dev", 3000),
+    ] {
+        assert_eq!(port_in(&[], command), Some(port), "{command}");
+    }
+    for command in ["next build", "vite build", "ng test", "hugo", "webpack", "gatsby build", "eleventy"] {
+        assert_eq!(port_in(&[], command), None, "{command} does not serve anything");
+    }
+}
+
+#[test]
+fn scripts_are_followed() {
+    let package = scripts(&[
+        ("dev", "next dev -p 4000"),
+        ("start", "npm run dev"),
+        ("web", "cd web && npm run dev"),
+        ("both", "concurrently \"npm run api\" \"npm:web\""),
+        ("all", "run-p api dev:*"),
+        ("dev:site", "astro dev"),
+        ("api", "node api.js"),
+        ("serve", "vue-cli-service serve"),
+        ("loop", "npm run loop"),
+        ("one", "npm run two"),
+        ("two", "npm run three"),
+        ("three", "npm run four"),
+        ("four", "vite"),
+    ]);
+    let web = scripts(&[("dev", "vite --port 4100")]);
+    let files = [("x/package.json", package.as_str()), ("x/web/package.json", web.as_str())];
+    for (command, port) in [
+        ("npm run dev", Some(4000)),
+        ("npm start", Some(4000)),
+        ("pnpm dev", Some(4000)),
+        ("yarn dev", Some(4000)),
+        ("yarn run dev", Some(4000)),
+        ("bun run dev", Some(4000)),
+        ("npm run dev -- --port 4001", Some(4001)),
+        ("npm run web", Some(4100)),
+        ("npm --prefix web run dev", Some(4100)),
+        ("npm run dev --prefix web", Some(4100)),
+        ("cd web && npm run dev", Some(4100)),
+        ("npm run both", Some(4100)),
+        ("npm run all", Some(4321)),
+        ("npm run serve", Some(8080)),
+        ("yarn vite", Some(5173)),
+        ("npm run two", Some(5173)),
+        ("npm run one", None),
+        ("npm run loop", None),
+    ] {
+        assert_eq!(port_in(&files, command), port, "{command}");
+    }
+}
+
+#[test]
+fn a_port_in_the_environment_file_counts_for_tools_that_read_it() {
+    let env = "# PORT=1\nSECRET=x\nEXPORT=2\nexport PORT = \"4000\" # web\nPORT=5000\n";
+    for command in ["node server.js", "nodemon", "react-scripts start", "nest start", "cargo run"] {
+        assert_eq!(port_in(&[("x/.env", env)], command), Some(4000), "{command}");
+    }
+    let files = [("x/.env", env), ("x/.env.development", "A=1"), ("x/.env.local", "PORT=4001")];
+    assert_eq!(port_in(&files, "node server.js"), Some(4001));
+    // Next.js and Vite take no port from there. It belongs to another program of the project.
+    assert_eq!(port_in(&files, "next dev"), Some(3000));
+    assert_eq!(port_in(&files, "vite"), Some(5173));
+    assert_eq!(port_in(&[("x/.env", "PORT=none")], "node server.js"), None);
+}
+
+#[test]
+fn a_port_in_the_settings_of_the_tool_counts() {
+    let vite = "export default defineConfig({
+        // server: { port: 1 },
+        base: 'http://localhost//x', myserver: { port: 2 },
+        server: { proxy: { '/api': { port: 3 } }, port: 4000, /* port: 5 */ },
+        preview: { port: 4001 }
+    })";
+    for (files, command, port) in [
+        ([("x/vite.config.ts", vite)], "vite", 4000),
+        ([("x/vite.config.ts", vite)], "vite preview", 4001),
+        ([("x/vite.config.ts", vite)], "next dev", 3000),
+        ([("x/vite.config.mjs", "server: {\n port: 4000\n}")], "vite", 4000),
+        ([("x/vite.config.js", "server: { port: Number(env.PORT) || 4000 }")], "vite", 5173),
+        ([("x/vite.config.js", "server: { port: 40")], "vite", 5173),
+        ([("x/nuxt.config.ts", "devServer: { port: 4000 }")], "nuxt dev", 4000),
+        ([("x/astro.config.mjs", "server: { port: 4000 }")], "astro dev", 4000),
+        ([("x/vue.config.js", "devServer: { port: 4000 }")], "vue-cli-service serve", 4000),
+        (
+            [(
+                "x/angular.json",
+                r#"{"projects": {"web": {"architect": {"serve": {"options": {"port": 4000}}}}}}"#,
+            )],
+            "ng serve",
+            4000,
+        ),
+        ([("x/angular.json", r#"{"projects": {"web": {}}}"#)], "ng serve", 4200),
+    ] {
+        assert_eq!(port_in(&files, command), Some(port), "{command} with {files:?}");
+    }
+}
+
+#[test]
+fn a_compose_file_says_which_port_it_opens() {
+    for (text, port) in [
+        ("services:\n  web:\n    ports:\n      - \"8080:80\"\n", Some(8080)),
+        ("services:\n  web:\n    ports:\n    - 127.0.0.1:8080:80 # web\n    - 9090:90\n", Some(8080)),
+        ("services:\n  web:\n    ports:\n      - target: 80\n        published: \"8080\"\n", Some(8080)),
+        ("services:\n  web:\n    ports: [\"8080:80/tcp\", \"81:81\"]\n", Some(8080)),
+        ("services:\n  web:\n    ports:\n      - \"${WEB_PORT:-8080}:80\"\n", Some(8080)),
+        ("services:\n  web:\n    ports:\n      - \"3000\"\n      - \"8080-8090:80-90\"\n", Some(8080)),
+        ("services:\n  web:\n    ports:\n      - \"53:53/udp\"\n      - \"8080:80\"\n", Some(8080)),
+        // The database is not what people open.
+        (
+            "services:\n  db:\n    ports:\n      - 5433:5432\n  web:\n    ports:\n      - 8080:80\n",
+            Some(8080),
+        ),
+        ("services:\n  db:\n    ports:\n      - 5433:5432\n", Some(5433)),
+        ("services:\n  web:\n    volumes:\n      - 80:80\n    expose:\n      - \"3000\"\n", None),
+        ("services:\n  web:\n    ports:\n      - \"${WEB_PORT}:80\"\n", None),
+        ("ports:", None),
+        ("", None),
+    ] {
+        assert_eq!(port_in(&[("x/compose.yaml", text)], "docker compose up"), port, "{text}");
+    }
+    let web = "services:\n  web:\n    ports:\n      - 8080:80\n";
+    assert_eq!(port_in(&[("x/docker-compose.yml", web)], "docker-compose up --build"), Some(8080));
+    assert_eq!(port_in(&[("x/dev.yml", web)], "docker compose -f dev.yml up"), Some(8080));
+    assert_eq!(port_in(&[("x/compose.yaml", web)], "docker compose up -d && vite"), Some(5173));
+    assert_eq!(port_in(&[("x/compose.yaml", web)], "docker compose up -d && node server.js"), None);
+    assert_eq!(port_in(&[("x/compose.yaml", web)], "node server.js"), None);
 }
