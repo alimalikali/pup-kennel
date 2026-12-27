@@ -48,8 +48,10 @@ leaves it alone in a unit that comes over D-Bus. (`ExecStartEx` with `no-env-exp
 `$`, but systemd 249 can't read that back from its own files after `daemon-reload` and then loses the project.)
 
 **Environment.** Node version managers live in the interactive startup files of the shell, and a program
-started from the menu never sees those. So Kennel asks the login shell once, in the project's folder, for its
-environment and keeps the answer in `$XDG_RUNTIME_DIR/pup-kennel/env/` (mode 0600, memory only, gone at
+started from the menu never sees those. So Kennel asks the user's shell once, in the project's folder, for its
+environment, as an interactive login shell. bash would skip `.bashrc` then, which every terminal window reads. So
+bash is a login shell first and becomes an interactive one that is no login shell, as after logging in and opening
+a terminal window. Kennel keeps the answer in `$XDG_RUNTIME_DIR/pup-kennel/env/` (mode 0600, memory only, gone at
 logout). The answer is thrown away when a startup file or a version file such as `.nvmrc` changes. If the shell
 does not answer within 5 seconds, the project starts with the session's environment and its log says so. Marks
 of AI tools and of Kennel itself never reach a project.
