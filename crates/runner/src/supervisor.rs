@@ -38,6 +38,9 @@ const TURN_LIMIT: Duration = Duration::from_secs(20);
 const PAUSE: Duration = Duration::from_millis(5);
 
 /// Runs projects through systemd's user manager.
+///
+/// Most calls wait until systemd has done its work, so make them on a thread that has time. Inside
+/// asynchronous code of `zbus` they panic, because they would wait for the thread they are on.
 #[derive(Debug)]
 pub struct SystemdSupervisor {
     paths: Paths,
