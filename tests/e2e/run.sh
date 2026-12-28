@@ -47,7 +47,10 @@ slowness=1
 cleanup() {
   for unit in $(systemctl --user list-units --plain --no-legend 'kennel-e2e-*' | cut -d ' ' -f 1); do
     systemctl --user kill --signal=KILL "$unit"
-  done
+    systemctl --user stop "$unit"
+  done 2>/dev/null
+  # What ended by force or by itself stays listed as failed until it is forgotten.
+  systemctl --user reset-failed 'kennel-e2e-*' 2>/dev/null
   for pid in "${outsiders[@]}"; do kill -KILL "$pid" 2>/dev/null; done
   rm -rf -- "${work:?}"
 }
@@ -290,12 +293,12 @@ k stop "$app"
 check "another program needs a decision" '[[ $code = 6 && $err = *"kennel stop $app --yes"* ]] && is_open $app'
 k stop "$app" --yes
 check "then it is stopped" '[ $code = 0 ] && ! is_open $app'
-system=$(kennel ports --json | field "next((p['port'] for p in answer['ports'] if p['kind'] == 'system'), '')")
+system=$(kennel ports --json | field "next((p['port'] for p in answer['ports'] if (p['stop_command'] or '').startswith('sudo ')), '')")
 if [ -n "$system" ]; then
   k stop "$system" --yes
   check "a port of the system stays, and the command is shown" '[[ $code = 4 && $err = *"belongs to the system"*"sudo "* ]]'
 else
-  echo "      nothing of the system listens here, so that was not tried"
+  echo "      nothing of the system with a command to stop it listens here, so that was not tried"
 fi
 
 ## Output
