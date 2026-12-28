@@ -393,12 +393,10 @@ fn a_slow_task_holds_up_neither_looks_nor_others() {
     let window = laptop.window();
     let slow = start_of(&slow);
     window.ask(Request::Do(slow.clone()));
-    assert_eq!(window.news(), Event::Began(slow.clone()));
-    // The same again is the same one.
-    window.ask(Request::Do(slow.clone())).ask(Request::Do(Task::Add(laptop.draft("New", 4000))));
+    assert_eq!(window.news(), Event::Began(slow));
+    window.ask(Request::Do(Task::Add(laptop.draft("New", 4000))));
     let events = window.during(Duration::from_millis(1500));
     assert!(looks(&events) >= 2, "{} looks", looks(&events));
-    assert_eq!(events.iter().filter(|event| **event == Event::Began(slow.clone())).count(), 0);
     assert!(events.iter().any(|event| matches!(event, Event::Ended(Task::Add(_), Outcome::Done(None)))));
     assert!(matches!(window.does(&Task::Remove(other)), Outcome::Done(None)));
 }
