@@ -5,8 +5,8 @@
 #
 # Needs bash, python3, curl and a systemd session of this user. It takes a bit over 2 minutes, because a dev
 # server counts as left running only after that time. Everything is saved in a temporary home folder, and
-# everything that was started is stopped at the end. The projects are called e2e-…, because systemd is the
-# one of the session.
+# everything that was started is stopped at the end, and nothing else. The projects are called e2e-…, because
+# systemd is the one of the session.
 #
 # In a clean machine, with a folder that holds kennel, run.sh and server.py:
 #
@@ -19,6 +19,10 @@ server=$(cd "$(dirname "$0")" && pwd)/server.py
 PATH=$(realpath "${1:?"the folder with kennel"}"):$PATH
 command -v kennel >/dev/null || { echo "There is no kennel in $1" >&2; exit 2; }
 systemctl --user show-environment >/dev/null || { echo "This needs a systemd session of this user" >&2; exit 2; }
+# The watcher is the same one, and this test ends it and wakes everybody.
+others=$(systemctl --user list-units --plain --no-legend --state=active,activating,deactivating 'kennel-*.service' |
+  cut -d ' ' -f 1 | paste -s -d ' ')
+[ -z "$others" ] || { echo "Stop your own projects in Kennel first: $others" >&2; exit 2; }
 
 # What a service runs was set up on purpose, so it never counts as left running. Machines for tests run this inside
 # of a service. A terminal window has a scope of its own, and so has this.
@@ -352,11 +356,16 @@ k stop e2e-web
 left=$(((begin + 125000 - $(now)) / 1000))
 [ $left -le 0 ] || sleep $left
 k leftovers
-check "a dev server that nobody needs was left running" '[[ $code = 0 && $out = "leftover "*"port $leftover"* ]]'
-k leftovers --stop
-check "it is stopped with its helpers" '[[ $code = 0 && $out = "Stopped leftover. Port $leftover is free" && $(helpers $leftover) = 0 ]] && ! is_open $leftover'
-k leftovers
-check "nothing is left" '[ "$out" = "Nothing was left running." ]'
+check "a dev server that nobody needs was left running" '[[ $code = 0 && $out = *"leftover "*"port $leftover"* ]]'
+if [ "$(kennel leftovers --json | field 'len(answer["leftovers"])')" = 1 ]; then
+  k leftovers --stop
+  check "it is stopped with its helpers" '[[ $code = 0 && $out = "Stopped leftover. Port $leftover is free" && $(helpers $leftover) = 0 ]] && ! is_open $leftover'
+  k leftovers
+  check "nothing is left" '[ "$out" = "Nothing was left running." ]'
+else
+  skipped=$((skipped + 2))
+  echo "skip  stopping what was left running: not everything of it belongs to this test"
+fi
 check "the watcher ends when nothing sleeps" 'eventually 30 "! systemctl --user is-active --quiet $watcher"'
 
 echo "$((checks - failed)) of $checks checks passed, $skipped skipped"
