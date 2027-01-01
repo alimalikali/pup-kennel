@@ -170,6 +170,10 @@ pub trait Terminator: Send + Sync {
     /// Processes that are gone already count as ended. A process whose start time no longer matches
     /// its key is never touched.
     fn terminate(&self, targets: &[ProcessKey], grace: Duration) -> Result<(), TerminateError>;
+
+    /// Ask these processes to end, and give them this much time. Forces nobody. Returns whether all of them
+    /// have ended.
+    fn ask(&self, targets: &[ProcessKey], patience: Duration) -> Result<bool, TerminateError>;
 }
 
 /// A process could not be ended.

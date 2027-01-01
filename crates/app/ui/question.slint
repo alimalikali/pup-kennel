@@ -1,0 +1,131 @@
+import { Question } from "data.slint";
+import { PushButton, Weight } from "parts.slint";
+import { Theme } from "theme.slint";
+
+// Asks before something that can do harm. It lies over the page.
+export component QuestionDialog inherits Rectangle {
+    in property <Question> question;
+    callback answer(is-yes: bool);
+
+    function begin() {
+        // Enter on a dangerous question changes nothing.
+        if (root.question.dangerous) {
+            no-button.take-focus();
+        } else {
+            yes-button.take-focus();
+        }
+    }
+
+    background: Theme.veil;
+    accessible-role: region;
+    accessible-label: root.question.title;
+    accessible-description: root.question.text;
+    init => { root.begin(); }
+
+    TouchArea {
+        clicked => { root.answer(false); }
+        scroll-event(event) => { accept }
+    }
+
+    // Tab stays here, between the two buttons.
+    FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                yes-button.take-focus();
+            }
+        }
+    }
+
+    Rectangle {
+        width: 470px;
+        height: lines.preferred-height;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.rim;
+        background: Theme.field;
+
+        TouchArea { }
+
+        lines := VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                if root.question.dangerous: VerticalLayout {
+                    padding-top: 3px;
+                    alignment: start;
+                    Path {
+                        width: 23px;
+                        height: 23px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M12 3 L22 20.5 H2 Z M12 10 V14.5 M12 17.4 V17.6";
+                        stroke: Theme.coral;
+                        stroke-width: 1.9px;
+                        stroke-line-join: round;
+                        stroke-line-cap: round;
+                    }
+                }
+                Text {
+                    text: root.question.title;
+                    color: Theme.chalk;
+                    font-size: 21px;
+                    font-weight: 500;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+
+            Text {
+                text: root.question.text;
+                color: Theme.mist;
+                font-size: 16px;
+                wrap: word-wrap;
+            }
+
+            if root.question.command != "": Rectangle {
+                height: 42px;
+                border-radius: 7px;
+                background: Theme.well;
+                Text {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    height: parent.height;
+                    text: root.question.command;
+                    color: Theme.chalk;
+                    font-family: Theme.code-font;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                padding-top: 8px;
+                spacing: 10px;
+                alignment: end;
+                no-button := PushButton {
+                    text: "Cancel";
+                    clicked => { root.answer(false); }
+                }
+                yes-button := PushButton {
+                    text: root.question.yes;
+                    longest: 300px;
+                    weight: root.question.dangerous ? Weight.end : Weight.main;
+                    clicked => { root.answer(true); }
+                }
+            }
+        }
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if (reason == FocusReason.tab-navigation) {
+                no-button.take-focus();
+            }
+        }
+    }
+}

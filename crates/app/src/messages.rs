@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use kennel_core::{
-    Draft, Overview, Port, ProcessKey, ProjectId, detect::Suggestion, store::Settings, traits::Stop,
+    Draft, Overview, Port, ProcessKey, ProjectId, autostart::StartupProgram, detect::Suggestion,
+    store::Settings, traits::Stop,
 };
 
 /// Something the window asks for.
@@ -24,6 +25,8 @@ pub enum Request {
     /// Follow this project's output from now on, or stop following. Answered by [`Event::Log`] now and
     /// whenever there are new lines.
     FollowLog(Option<ProjectId>),
+    /// Look up which programs start at login. Answered by [`Event::Startup`].
+    ListStartup,
     /// Change the settings.
     SetSettings(Settings),
     /// Open the project's page in the browser. A sleeping project wakes by itself on the visit.
@@ -77,6 +80,20 @@ pub enum Task {
     },
     /// Stop dev servers that run outside Kennel, by the key of each.
     StopStrays(Vec<ProcessKey>),
+    /// Quit an app.
+    QuitApp {
+        /// Its name, as the overview lists it.
+        name: String,
+        /// Ask it, or end it at once.
+        how: Stop,
+    },
+    /// Let a program start at login, or not.
+    SwitchStartup {
+        /// The name of its file.
+        id: String,
+        /// Whether it starts from now on.
+        is_on: bool,
+    },
     /// Save a new project.
     Add(Draft),
     /// Change a saved project.
@@ -96,7 +113,11 @@ impl Task {
             | Self::Wake(id)
             | Self::Update(id, _)
             | Self::Remove(id) => Some(id),
-            Self::ClosePort { .. } | Self::StopStrays(_) | Self::Add(_) => None,
+            Self::ClosePort { .. }
+            | Self::StopStrays(_)
+            | Self::QuitApp { .. }
+            | Self::SwitchStartup { .. }
+            | Self::Add(_) => None,
         }
     }
 }
@@ -123,6 +144,8 @@ pub enum Event {
     NoFolderDialog,
     /// The last lines a project printed, oldest first.
     Log(ProjectId, Vec<String>),
+    /// The programs that start at login, by name.
+    Startup(Vec<StartupProgram>),
     /// The settings, once at the start and after every change.
     Settings(Settings),
     /// Something that has no [`Event::Ended`] did not work, such as opening a page. The text says why.

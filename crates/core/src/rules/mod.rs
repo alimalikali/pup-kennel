@@ -16,7 +16,9 @@ mod strays;
 mod sums;
 mod tree;
 
+pub(crate) use facts::app_processes;
 pub use facts::{Facts, assemble};
+pub(crate) use groups::AppProcesses;
 pub(crate) use guests::guests;
 pub use headline::sentences;
 pub(crate) use ports::is_for_visitors;

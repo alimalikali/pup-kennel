@@ -8,7 +8,7 @@ use std::{
 };
 
 use kennel_core::{
-    Draft, Overview, ProjectId, ProjectState, Reach,
+    Draft, Overview, ProjectId, ProjectState,
     detect::Suggestion,
     testing::{HOME, demo_overview, port},
     traits::Stop,
@@ -22,7 +22,10 @@ use slint::{
 };
 
 use super::{screen::Screen, state::State};
-use crate::messages::{Event, Outcome, Request, Task};
+use crate::{
+    messages::{Event, Outcome, Request, Task},
+    ui::Page,
+};
 
 /// A platform with one window that lives only in memory. Every test has its own thread and so its own.
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -32,6 +35,9 @@ impl Platform for Headless {
         Ok(self.0.clone())
     }
 }
+
+/// Stops of the Tab key from the start to the first one on a page: the search box and the way to five pages.
+const TO_THE_PAGE: usize = 6;
 
 /// Somebody who uses the window.
 struct Person {
@@ -46,12 +52,24 @@ impl Person {
         let screen = Screen::new(HOME.into()).unwrap();
         let (sender, requests) = channel();
         screen.send_to(sender);
-        window.set_size(PhysicalSize::new(1000, 780));
+        window.set_size(PhysicalSize::new(1120, 780));
         screen.app.show().unwrap();
         window.dispatch_event(WindowEvent::WindowActiveChanged(true));
         let person = Self { screen, requests };
         person.hears(Event::Looked(Box::new(overview)));
         person
+    }
+
+    fn goes_to(&self, page: Page) {
+        self.screen.app.invoke_go_to(page);
+        self.looks();
+        self.asked_for();
+    }
+
+    fn tabs(&self, times: usize) {
+        for _ in 0..times {
+            self.presses(Key::Tab);
+        }
     }
 
     fn hears(&self, event: Event) {
@@ -123,6 +141,7 @@ fn the_search_box_is_the_first_stop_and_enter_does_what_the_answer_says() {
 #[test]
 fn the_tab_key_goes_around_without_a_stop_that_nobody_sees() {
     let person = Person::at(demo_overview());
+    person.goes_to(Page::Laptop);
     person.presses(Key::Tab);
     // Backwards from the search box, and then forwards to it again.
     person.presses(Key::Backtab);
@@ -135,35 +154,45 @@ fn the_tab_key_goes_around_without_a_stop_that_nobody_sees() {
 }
 
 #[test]
-fn a_click_on_a_port_puts_it_into_the_search_box() {
+fn a_port_of_the_system_only_shows_how_to_close_it() {
     let person = Person::at(demo_overview());
-    person.screen.app.invoke_pick_port("5432".into());
-    person.looks();
-    assert_eq!(person.screen.app.get_typed(), "5432");
-    // The first answer lies right below the box.
-    person.clicks(300.0, 105.0);
-    assert_eq!(person.screen.app.get_typed(), "");
+    person.goes_to(Page::Ports);
+    // The button of the last port.
+    person.clicks(1050.0, 481.0);
+    assert_eq!(person.screen.app.get_question().command, "sudo systemctl stop postgresql");
+    person.escapes();
+    assert_eq!(person.screen.app.get_question().title, "");
     assert_eq!(person.asked_for(), []);
 }
 
 #[test]
-fn the_holder_of_a_port_is_not_cut_when_the_port_is_open_to_the_network() {
-    let mut overview = demo_overview();
-    overview.ports[0].holder.name = "A system program".into();
-    let person = Person::at(overview.clone());
-    let ports = || {
-        let picture = person.screen.app.window().take_snapshot().unwrap();
-        let line = picture.width() as usize * 4;
-        (picture.as_bytes()[640 * line..].to_vec(), line)
-    };
-    let (before, line) = ports();
-    overview.ports[0].reach = Reach::Network;
-    person.hears(Event::Looked(Box::new(overview)));
-    let (after, _) = ports();
-    let changed = before.iter().zip(&after).enumerate().filter(|(_, (before, after))| before != after);
-    let begin = changed.map(|(at, _)| at % line / 4).min().unwrap();
-    // The margin, the port, and the name, which is 116 pixels wide.
-    assert!(begin >= 26 + 53 + 116, "the text changes from {begin} on");
+fn enter_on_a_dangerous_question_changes_nothing_and_the_focus_comes_back() {
+    let person = Person::at(demo_overview());
+    person.goes_to(Page::Apps);
+    // The two ways to sort, and then the first app.
+    person.tabs(TO_THE_PAGE + 3);
+    person.presses(Key::Return);
+    assert_eq!(person.screen.app.get_question().title, "Force Chrome to quit?");
+    person.presses(Key::Return);
+    assert_eq!(person.screen.app.get_question().title, "");
+    assert_eq!(person.asked_for(), []);
+
+    person.presses(Key::Return);
+    assert_eq!(person.screen.app.get_question().title, "Force Chrome to quit?", "the focus came back");
+    // To the other button, around to the first one, and back.
+    person.tabs(3);
+    person.presses(Key::Return);
+    let force = Task::QuitApp { name: "Chrome".into(), how: Stop::Now };
+    assert_eq!(person.asked_for(), [Request::Do(force)]);
+}
+
+#[test]
+fn a_click_on_the_sidebar_opens_a_page() {
+    let person = Person::at(demo_overview());
+    for (y, page) in [(142.0, Page::Projects), (274.0, Page::Laptop), (98.0, Page::Overview)] {
+        person.clicks(90.0, y);
+        assert_eq!(person.screen.app.get_page(), page);
+    }
 }
 
 #[test]
@@ -181,8 +210,8 @@ fn a_click_beside_the_answers_empties_the_search_box() {
 #[test]
 fn a_typed_folder_fills_the_form_and_enter_saves_it() {
     let person = Person::at(demo_overview());
-    person.presses(Key::Tab);
-    person.presses(Key::Tab);
+    person.goes_to(Page::Projects);
+    person.tabs(TO_THE_PAGE + 1);
     person.presses(Key::Return);
     person.types("/srv/shop");
     assert_eq!(person.screen.app.get_form_folder(), "/srv/shop");
@@ -215,9 +244,7 @@ fn tab_goes_around_inside_the_form() {
     person.screen.app.invoke_add_folder();
     person.looks();
     // Choose, the name, the command, the port, the choice for sleeping, Cancel, Save, and the folder again.
-    for _ in 0..8 {
-        person.presses(Key::Tab);
-    }
+    person.tabs(8);
     person.types("~");
     assert_eq!(person.screen.app.get_form_folder(), "~");
     person.presses(Key::Backtab);
@@ -230,15 +257,16 @@ fn tab_goes_around_inside_the_form() {
 fn a_click_on_a_row_opens_it_and_scrolls_it_into_view() {
     let person = Person::at(demo_overview());
     let portfolio = ProjectId::from_name("Portfolio");
-    person.screen.app.window().set_size(PhysicalSize::new(1000, 480));
+    person.goes_to(Page::Projects);
+    person.screen.app.window().set_size(PhysicalSize::new(1120, 480));
     person.looks();
     // Between the name and the buttons of the second project.
-    person.clicks(450.0, 336.0);
+    person.clicks(600.0, 222.0);
     assert_eq!(person.asked_for(), [Request::FollowLog(Some(portfolio.clone()))]);
     person.hears(Event::Log(portfolio, vec!["ready".into()]));
     assert_eq!(person.screen.app.get_opened().output, "ready");
     // The row moved up and is still there, and a click on it closes it.
-    person.clicks(450.0, 125.0);
+    person.clicks(600.0, 134.0);
     assert_eq!(person.asked_for(), [Request::FollowLog(None)]);
 }
 
@@ -246,10 +274,9 @@ fn a_click_on_a_row_opens_it_and_scrolls_it_into_view() {
 fn the_focus_goes_to_the_row_when_its_button_vanishes() {
     let person = Person::at(demo_overview());
     let ledgerly = ProjectId::from_name("Ledgerly");
-    // The search box, Add a folder, the row, Open, Sleep, Stop.
-    for _ in 0..6 {
-        person.presses(Key::Tab);
-    }
+    person.goes_to(Page::Projects);
+    // Add a folder, the row, Open, Sleep, Stop.
+    person.tabs(TO_THE_PAGE + 5);
     person.presses(Key::Return);
     let stop = Task::Stop { id: ledgerly.clone(), how: Stop::Gently };
     assert_eq!(person.asked_for(), [Request::Do(stop.clone())]);
@@ -264,8 +291,8 @@ fn the_focus_goes_to_the_row_when_its_button_vanishes() {
 #[test]
 fn the_focus_goes_back_where_it_was_when_the_form_closes() {
     let person = Person::at(demo_overview());
-    person.presses(Key::Tab);
-    person.presses(Key::Tab);
+    person.goes_to(Page::Projects);
+    person.tabs(TO_THE_PAGE + 1);
     person.presses(Key::Return);
     assert!(person.screen.app.get_form().open);
     person.escapes();
@@ -275,9 +302,7 @@ fn the_focus_goes_back_where_it_was_when_the_form_closes() {
     person.escapes();
 
     // From Add a folder over the nine stops of the projects and Stop both to the first dev server.
-    for _ in 0..11 {
-        person.presses(Key::Tab);
-    }
+    person.tabs(11);
     person.presses(Key::Return);
     assert_eq!(person.screen.app.get_form().title, "Save as project");
     person.escapes();

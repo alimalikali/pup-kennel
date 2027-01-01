@@ -26,6 +26,9 @@ use x11rb::{
 /// The colour of the window where nothing lies on it: `field` in `crates/app/ui/theme.slint`.
 const FIELD: u32 = 0x0017_232e;
 
+/// The colour of its sidebar: `well` in the same file.
+const SIDEBAR: u32 = 0x0012_1c25;
+
 /// An odd number, so that one is in the middle.
 const STARTS: usize = 11;
 
@@ -165,16 +168,19 @@ impl Screen {
         })
     }
 
-    /// Whether two opposite corners have the colour of the window. Nothing while it is not on the screen.
+    /// Whether two opposite corners have their colours, the sidebar and the page. Nothing while it is not on the screen.
     fn is_drawn(&self, window: Window) -> Option<bool> {
         let size = self.connection.get_geometry(window).ok()?.reply().ok()?;
-        let has_colour = |x: u16, y: u16| {
+        let has_colour = |colour: u32, x: u16, y: u16| {
             let (x, y) = (i16::try_from(x).ok()?, i16::try_from(y).ok()?);
             let image = self.connection.get_image(ImageFormat::Z_PIXMAP, window, x, y, 1, 1, !0).ok()?;
             let pixel = u32::from_le_bytes(*image.reply().ok()?.data.first_chunk()?);
-            Some(pixel & 0x00ff_ffff == FIELD)
+            Some(pixel & 0x00ff_ffff == colour)
         };
-        Some(has_colour(2, 2)? && has_colour(size.width.checked_sub(3)?, size.height.checked_sub(3)?)?)
+        Some(
+            has_colour(SIDEBAR, 2, 2)?
+                && has_colour(FIELD, size.width.checked_sub(3)?, size.height.checked_sub(3)?)?,
+        )
     }
 
     fn numbers(&self, window: Window, name: Atom, kind: AtomEnum) -> Option<Vec<u32>> {

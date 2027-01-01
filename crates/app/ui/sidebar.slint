@@ -1,0 +1,170 @@
+import { Page } from "data.slint";
+import { FocusRing } from "parts.slint";
+import { Theme } from "theme.slint";
+
+component PageButton inherits Rectangle {
+    in property <string> text;
+    // SVG path commands in a box of 24 x 24.
+    in property <string> icon;
+    in property <bool> is-here;
+    in property <bool> only-icon;
+    // How many there are, or nothing.
+    in property <string> count;
+    // Something there needs a look.
+    in property <bool> has-trouble;
+    callback clicked;
+
+    height: 40px;
+    border-radius: 8px;
+    background: root.is-here ? Theme.board : touch.has-hover ? Theme.raised : Theme.raised.with-alpha(0);
+    animate background { duration: Theme.quick; }
+
+    accessible-role: tab;
+    accessible-label: root.text + (root.has-trouble ? ", needs a look" : "");
+    accessible-item-selected: root.is-here;
+    accessible-action-default => { root.clicked(); }
+
+    property <color> ink: root.is-here ? Theme.brass : Theme.mist;
+
+    Path {
+        x: root.only-icon ? (parent.width - self.width) / 2 : 12px;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: root.ink;
+        stroke-width: 1.7px;
+        stroke-line-join: round;
+        stroke-line-cap: round;
+    }
+
+    if !root.only-icon: Text {
+        x: 43px;
+        height: parent.height;
+        text: root.text;
+        color: root.is-here ? Theme.chalk : Theme.mist;
+        font-size: 16px;
+        font-weight: 500;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    if !root.only-icon && !root.has-trouble: Text {
+        x: parent.width - self.width - 13px;
+        height: parent.height;
+        text: root.count;
+        color: Theme.mist;
+        font-size: 14px;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    if root.has-trouble: Rectangle {
+        x: root.only-icon ? parent.width - 13px : parent.width - 21px;
+        y: root.only-icon ? 7px : (parent.height - self.height) / 2;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.coral;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if scope.has-focus: FocusRing { radius: 4px; }
+}
+
+// The way to the pages. Narrow windows show only the icons.
+export component Sidebar inherits Rectangle {
+    in property <Page> page;
+    in property <bool> only-icons;
+    in property <int> projects;
+    in property <int> ports;
+    in property <bool> has-left-running;
+    callback go(page: Page);
+
+    background: Theme.well;
+
+    Image {
+        x: root.only-icons ? (parent.width - self.width) / 2 : 20px;
+        y: 23px;
+        width: 28px;
+        height: 28px;
+        source: @image-url("../../../assets/icons/256.png");
+        accessible-role: none;
+    }
+
+    if !root.only-icons: Text {
+        x: 57px;
+        y: 20px;
+        height: 34px;
+        text: "Pup Kennel";
+        color: Theme.chalk;
+        font-size: 18px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    VerticalLayout {
+        // Multiples of four, so that the edges lie on whole pixels at scales like 1.25 and 1.5 too.
+        x: 12px;
+        y: 76px;
+        width: parent.width - 24px;
+        spacing: 4px;
+        alignment: start;
+        accessible-role: tab-list;
+
+        PageButton {
+            text: "Overview";
+            icon: "M4.5 18 A9 9 0 1 1 19.5 18 M12 13 L16 8.5 M11 13 A1 1 0 1 0 13 13 A1 1 0 1 0 11 13";
+            is-here: root.page == Page.overview;
+            only-icon: root.only-icons;
+            clicked => { root.go(Page.overview); }
+        }
+        PageButton {
+            text: "Projects";
+            icon: "M3 5.5 H9.5 L12 8.5 H21 V19 H3 Z";
+            is-here: root.page == Page.projects;
+            only-icon: root.only-icons;
+            count: root.projects > 0 ? root.projects : "";
+            has-trouble: root.has-left-running;
+            clicked => { root.go(Page.projects); }
+        }
+        PageButton {
+            text: "Ports";
+            icon: "M8.5 3 V8 M15.5 3 V8 M5 8 H19 V11 A7 7 0 0 1 5 11 Z M12 18 V21.5";
+            is-here: root.page == Page.ports;
+            only-icon: root.only-icons;
+            count: root.ports > 0 ? root.ports : "";
+            clicked => { root.go(Page.ports); }
+        }
+        PageButton {
+            text: "Apps";
+            icon: "M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z";
+            is-here: root.page == Page.apps;
+            only-icon: root.only-icons;
+            clicked => { root.go(Page.apps); }
+        }
+        PageButton {
+            text: "Laptop";
+            icon: "M5 5 H19 V15 H5 Z M2 19 H22";
+            is-here: root.page == Page.laptop;
+            only-icon: root.only-icons;
+            clicked => { root.go(Page.laptop); }
+        }
+    }
+}

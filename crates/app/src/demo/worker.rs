@@ -8,7 +8,8 @@ use std::{
 };
 
 use kennel_core::{
-    Draft, HolderKind, ProjectId, detect::Suggestion, store::DraftProblem, testing::HOME, words::one_line,
+    Draft, HolderKind, ProjectId, autostart::StartupProgram, detect::Suggestion, store::DraftProblem,
+    testing::HOME, words::one_line,
 };
 
 use super::laptop::{Data, Laptop};
@@ -29,6 +30,7 @@ struct Pretend {
     pending: Vec<(Instant, Task)>,
     /// The project whose output somebody reads.
     followed: Option<ProjectId>,
+    startup: Vec<StartupProgram>,
 }
 
 /// Start the pretend worker.
@@ -36,12 +38,36 @@ pub fn start(emit: Emit, data: Data) -> Sender<Request> {
     let (requests, inbox) = mpsc::channel();
     thread::spawn(move || {
         let laptop = Laptop::new(data);
-        let mut pretend =
-            Pretend { emit, data, laptop, pace: Pace::Watching, pending: Vec::new(), followed: None };
+        let mut pretend = Pretend {
+            emit,
+            data,
+            laptop,
+            pace: Pace::Watching,
+            pending: Vec::new(),
+            followed: None,
+            startup: startup(),
+        };
         pretend.look();
         pretend.work(&inbox);
     });
     requests
+}
+
+/// What starts at login.
+pub fn startup() -> Vec<StartupProgram> {
+    let program = |name: &str, about: &str, is_on, from_system| StartupProgram {
+        id: format!("{}.desktop", name.to_lowercase().replace(' ', "-")),
+        name: name.to_owned(),
+        about: about.to_owned(),
+        is_on,
+        from_system,
+    };
+    vec![
+        program("Bluetooth", "Manage Bluetooth devices", true, true),
+        program("Docker Desktop", "Containers on your laptop", false, false),
+        program("Slack", "Messages from your team", true, false),
+        program("Update Manager", "Looks for updates", true, true),
+    ]
 }
 
 /// The output of a project after so many seconds.
@@ -172,6 +198,7 @@ impl Pretend {
                 self.followed = id;
                 self.show_log();
             }
+            Request::ListStartup => (self.emit)(Event::Startup(self.startup.clone())),
             Request::SetSettings(settings) => (self.emit)(Event::Settings(settings)),
             Request::OpenPage(_) | Request::OpenFolder(_) | Request::OpenLog(_) => {}
         }
@@ -216,6 +243,16 @@ impl Pretend {
                 self.laptop.save(id, draft);
             }
             Task::Remove(id) => self.laptop.remove(id),
+            Task::QuitApp { name, .. } => {
+                self.laptop.quit(name);
+                says = Some(format!("{name} has quit"));
+            }
+            Task::SwitchStartup { id, is_on } => {
+                for program in self.startup.iter_mut().filter(|program| program.id == *id) {
+                    program.is_on = *is_on;
+                }
+                (self.emit)(Event::Startup(self.startup.clone()));
+            }
         }
         Outcome::Done(says)
     }

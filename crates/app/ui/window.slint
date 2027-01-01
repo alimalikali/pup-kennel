@@ -1,30 +1,87 @@
 import { About } from "about.slint";
-import { Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Tone, Trouble } from "data.slint";
+import { Action, AppItem, Chart, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, Page, PortFilter, PortItem, Question, Reading, Share, StartupItem, Tone, Trouble } from "data.slint";
 import { ProjectForm } from "form.slint";
-import { MemoryBar, Ports, Readings } from "page.slint";
+import { AppLine, PortLine, StartupLine } from "lists.slint";
+import { Board, MemoryBar, Readings } from "page.slint";
 import { Notices } from "notices.slint";
 import { PanelIcon } from "panel.slint";
 import { Hairline, Heading, PushButton, Switch, Weight } from "parts.slint";
+import { QuestionDialog } from "question.slint";
 import { EntryLine, OpenedPart } from "rows.slint";
 import { ScrollPage } from "scroll.slint";
 import { Answers, SearchBox } from "search.slint";
+import { Sidebar } from "sidebar.slint";
 import { Return, Theme } from "theme.slint";
 
-export { PanelIcon, Action, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, PortItem, Reading, Share, Theme, Tone, Trouble }
+export { PanelIcon, Theme, Action, AppItem, Chart, Entry, Field, FormView, Found, MemoryPart, Metal, Mood, Opened, Page, PortFilter, PortItem, Question, Reading, Share, StartupItem, Tone, Trouble }
+
+// The name of a page.
+component Title inherits HorizontalLayout {
+    in property <string> text;
+
+    height: 34px;
+    spacing: 8px;
+    Text {
+        text: root.text;
+        color: Theme.chalk;
+        font-size: 27px;
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    @children
+}
+
+// One of a few ways to see a list.
+component Choice inherits PushButton {
+    in property <bool> is-chosen;
+    weight: root.is-chosen ? Weight.plain : Weight.quiet;
+    label: root.is-chosen ? root.text + ", chosen" : root.text;
+}
+
+// What a list says when nothing is in it.
+component Nothing inherits Rectangle {
+    in property <string> text;
+
+    height: 57px;
+    Hairline { y: 0; }
+    Text {
+        x: 0;
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: Theme.mist;
+        font-size: 15px;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+}
 
 export component AppWindow inherits Window {
     in property <string> headline;
     in property <Mood> mood;
+    in property <Page> page;
+    in property <[Chart]> charts;
     in property <[Reading]> readings;
     in property <[Entry]> projects;
+    in property <[Entry]> awake;
     in property <bool> no-projects;
     in property <Opened> opened;
     in property <[Entry]> left-running;
     in property <string> stop-all;
     in property <[Entry]> others;
     in property <[PortItem]> ports;
+    in property <PortFilter> port-filter;
+    in property <int> all-ports;
+    in property <int> own-ports;
+    in property <int> exposed-ports;
+    in property <[AppItem]> apps;
+    in property <bool> by-processor;
+    in property <[StartupItem]> startup;
     in property <[MemoryPart]> memory;
     in property <bool> panel-icon;
+    in property <bool> warnings;
+    in property <Question> question;
     in property <bool> about;
     in property <string> version;
 
@@ -45,8 +102,11 @@ export component AppWindow inherits Window {
     in property <[string]> sleep-choices;
 
     // Room between the margins, which decides what fits into the memory bar.
-    out property <length> page-width: root.width - 2 * Theme.margin;
-    property <bool> narrow: root.width < 860px;
+    out property <length> page-width: root.width - root.side - 2 * Theme.margin;
+    property <bool> only-icons: root.width < 900px;
+    property <length> side: root.only-icons ? 60px : 196px;
+    property <length> left: root.side + Theme.margin;
+    property <bool> narrow: root.page-width < 800px;
 
     public function focus-search() {
         search.take-focus();
@@ -57,7 +117,7 @@ export component AppWindow inherits Window {
     }
 
     public function scroll-to-end() {
-        page.scroll-to-end();
+        area.scroll-to-end();
     }
 
     callback resized;
@@ -66,7 +126,14 @@ export component AppWindow inherits Window {
     callback act-on-server(key: string, action: Action);
     callback stop-all-left-running;
     callback add-folder;
-    callback pick-port(port: string);
+    callback go-to(page: Page);
+    callback act-on-port(port: string, action: Action);
+    callback filter-ports(filter: PortFilter);
+    callback quit-app(key: string, forced: bool);
+    callback sort-apps(by-processor: bool);
+    callback switch-startup(id: string);
+    callback toggle-warnings;
+    callback answer-question(is-yes: bool);
     callback look-for(text: string);
     callback step-answer(by: int);
     callback select-answer(index: int);
@@ -92,7 +159,7 @@ export component AppWindow inherits Window {
     background: Theme.field;
     default-font-family: Theme.font;
     // How large the window opens where there is room for it.
-    out property <length> own-width: 1000px;
+    out property <length> own-width: 1120px;
     out property <length> own-height: 780px;
     preferred-width: root.own-width;
     preferred-height: root.own-height;
@@ -100,6 +167,7 @@ export component AppWindow inherits Window {
     min-width: 680px;
     min-height: 450px;
 
+    changed page => { area.scroll-to-start(); }
     changed page-width => { root.resized(); }
 
     // A click on nothing takes the cursor out of the search box.
@@ -107,8 +175,22 @@ export component AppWindow inherits Window {
         clicked => { resting.focus(); }
     }
 
-    page := ScrollPage {
+    Sidebar {
+        x: 0;
+        width: root.side;
+        height: root.height;
+        page: root.page;
+        only-icons: root.only-icons;
+        projects: root.projects.length;
+        ports: root.all-ports;
+        has-left-running: root.left-running.length > 0;
+        go(page) => { root.go-to(page); }
+    }
+
+    area := ScrollPage {
+        x: root.side;
         y: 78px;
+        width: root.width - self.x;
         height: root.height - self.y;
         is-covered: root.is-covered;
 
@@ -120,44 +202,71 @@ export component AppWindow inherits Window {
             padding-bottom: root.trouble.message == "" ? 24px : notices.height + 32px;
             alignment: start;
 
-            sentence := Text {
-                text: root.headline;
-                color: Theme.chalk;
-                font-size: 27px;
-                font-weight: 500;
-                letter-spacing: -0.1px;
-                line-height-factor: 1.04;
-                wrap: word-wrap;
+            if root.page == Page.overview: VerticalLayout {
+                Text {
+                    text: root.headline;
+                    color: Theme.chalk;
+                    font-size: 27px;
+                    font-weight: 500;
+                    letter-spacing: -0.1px;
+                    line-height-factor: 1.04;
+                    wrap: word-wrap;
 
-                // Only a dot in the margin says that something needs a look.
-                if root.mood != Mood.calm: Rectangle {
-                    x: -16px;
-                    y: 14px;
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 3.5px;
-                    background: root.mood == Mood.watch ? Theme.brass : Theme.coral;
+                    // Only a dot in the margin says that something needs a look.
+                    if root.mood != Mood.calm: Rectangle {
+                        x: -16px;
+                        y: 14px;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: root.mood == Mood.watch ? Theme.brass : Theme.coral;
+                    }
                 }
-            }
-
-            VerticalLayout {
-                padding-top: 10px;
+                Rectangle { height: 16px; }
+                Board { charts: root.charts; columns: root.narrow ? 2 : 4; }
+                Rectangle { height: 14px; }
                 Readings { readings: root.readings; }
             }
 
-            VerticalLayout {
+            if root.page == Page.overview: VerticalLayout {
                 padding-top: 27px;
                 Heading {
-                    text: "Projects";
-                    add-button := PushButton {
-                        text: "Add a folder";
+                    text: "Running now";
+                    PushButton {
+                        text: root.no-projects ? "Add a folder" : "All projects";
+                        place: "first add";
                         clicked => {
-                            Return.place = self.has-focus ? "add" : "";
-                            root.add-folder();
+                            if (root.no-projects) {
+                                root.add-folder();
+                            } else {
+                                root.go-to(Page.projects);
+                            }
                         }
                     }
                 }
                 Rectangle { height: 6px; }
+                for entry in root.awake: EntryLine {
+                    entry: entry;
+                    narrow: root.narrow;
+                    act(action) => { root.act-on-project(entry.key, action); }
+                }
+                if root.awake.length == 0: Nothing {
+                    text: root.no-projects
+                        ? "No projects yet. Add a folder, or start a dev server in a terminal and save it from here."
+                        : "None of your projects is running.";
+                }
+            }
+
+            if root.page == Page.projects: VerticalLayout {
+                Title {
+                    text: "Projects";
+                    PushButton {
+                        text: "Add a folder";
+                        place: "add";
+                        clicked => { root.add-folder(); }
+                    }
+                }
+                Rectangle { height: 12px; }
                 for entry in root.projects: VerticalLayout {
                     property <bool> is-open: entry.key == root.opened.key;
 
@@ -175,23 +284,12 @@ export component AppWindow inherits Window {
                         act(action) => { root.act-on-project(entry.key, action); }
                     }
                 }
-                if root.no-projects: Rectangle {
-                    height: 57px;
-                    Hairline { y: 0; }
-                    Text {
-                        x: 0;
-                        width: parent.width;
-                        height: parent.height;
-                        text: "No projects yet. Add a folder, or start a dev server in a terminal and save it from here.";
-                        color: Theme.mist;
-                        font-size: 15px;
-                        wrap: word-wrap;
-                        vertical-alignment: center;
-                    }
+                if root.no-projects: Nothing {
+                    text: "No projects yet. Add a folder, or start a dev server in a terminal and save it from here.";
                 }
             }
 
-            if root.left-running.length > 0: VerticalLayout {
+            if (root.page == Page.overview || root.page == Page.projects) && root.left-running.length > 0: VerticalLayout {
                 padding-top: 27px;
                 Heading {
                     text: "Left running";
@@ -210,7 +308,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.others.length > 0: VerticalLayout {
+            if (root.page == Page.overview || root.page == Page.projects) && root.others.length > 0: VerticalLayout {
                 padding-top: 27px;
                 Heading { text: "Other dev servers"; }
                 Rectangle { height: 6px; }
@@ -221,50 +319,116 @@ export component AppWindow inherits Window {
                 }
             }
 
-            if root.ports.length > 0: VerticalLayout {
-                padding-top: 27px;
-                spacing: 6px;
-                Heading { text: "Ports in use"; height: 21px; }
-                Ports {
-                    ports: root.ports;
-                    columns: root.narrow ? 2 : 3;
-                    pressed(port) => {
-                        root.pick-port(port);
-                        search.take-focus();
-                    }
-                }
-            }
-
-            if root.memory.length > 0: VerticalLayout {
+            if root.page == Page.overview && root.memory.length > 0: VerticalLayout {
                 padding-top: 27px;
                 spacing: 8px;
-                Heading { text: "Where your memory is"; height: 21px; }
+                Heading {
+                    text: "Where your memory is";
+                    PushButton { text: "All apps"; clicked => { root.go-to(Page.apps); } }
+                }
                 MemoryBar { parts: root.memory; }
             }
 
-            VerticalLayout {
-                padding-top: 24px;
+            if root.page == Page.ports: VerticalLayout {
+                Title { text: "Ports in use"; }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Choice {
+                        text: "All " + root.all-ports;
+                        is-chosen: root.port-filter == PortFilter.all;
+                        clicked => { root.filter-ports(PortFilter.all); }
+                    }
+                    Choice {
+                        text: "Projects and dev servers " + root.own-ports;
+                        is-chosen: root.port-filter == PortFilter.mine;
+                        clicked => { root.filter-ports(PortFilter.mine); }
+                    }
+                    Choice {
+                        text: "Open to your network " + root.exposed-ports;
+                        is-chosen: root.port-filter == PortFilter.exposed;
+                        clicked => { root.filter-ports(PortFilter.exposed); }
+                    }
+                }
+                Rectangle { height: 12px; }
+                for item in root.ports: PortLine {
+                    item: item;
+                    narrow: root.narrow;
+                    act(action) => { root.act-on-port(item.port, action); }
+                }
+                if root.ports.length == 0: Nothing {
+                    text: root.port-filter == PortFilter.exposed ? "Nobody else in your network can open anything on this laptop."
+                        : root.port-filter == PortFilter.mine ? "No project or dev server holds a port."
+                        : "No program holds a port.";
+                }
+            }
+
+            if root.page == Page.apps: VerticalLayout {
+                Title {
+                    text: "Apps";
+                    Choice {
+                        text: "By memory";
+                        is-chosen: !root.by-processor;
+                        clicked => { root.sort-apps(false); }
+                    }
+                    Choice {
+                        text: "By processor";
+                        is-chosen: root.by-processor;
+                        clicked => { root.sort-apps(true); }
+                    }
+                }
+                Rectangle { height: 12px; }
+                for item in root.apps: AppLine {
+                    item: item;
+                    narrow: root.narrow;
+                    quit(forced) => { root.quit-app(item.key, forced); }
+                }
+            }
+
+            if root.page == Page.laptop: VerticalLayout {
+                Title { text: "Laptop"; }
+                Rectangle { height: 12px; }
+                Board { charts: root.charts; columns: 2; cell-height: 176px; }
+                Rectangle { height: 14px; }
+                Readings { readings: root.readings; }
+
+                Rectangle { height: 27px; }
+                Heading { text: "Starts when you log in"; note: "Fewer programs make a faster start"; }
+                Rectangle { height: 6px; }
+                for item in root.startup: StartupLine {
+                    item: item;
+                    toggled => { root.switch-startup(item.id); }
+                }
+                if root.startup.length == 0: Nothing { text: "No program starts by itself."; }
+
+                Rectangle { height: 27px; }
+                Heading { text: "Pup Kennel"; }
+                Rectangle { height: 6px; }
                 Hairline { }
                 HorizontalLayout {
-                    padding-top: 12px;
-                    Switch {
-                        text: "Keep an icon in the panel";
-                        on: root.panel-icon;
-                        toggled => { root.toggle-panel-icon(); }
+                    padding-top: 10px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        Switch {
+                            text: "Tell me when the laptop gets hot, or short of memory, disk or battery";
+                            on: root.warnings;
+                            toggled => { root.toggle-warnings(); }
+                        }
+                        Switch {
+                            text: "Keep an icon in the panel";
+                            on: root.panel-icon;
+                            toggled => { root.toggle-panel-icon(); }
+                        }
                     }
                     Rectangle { }
-                    // Its text ends at the margin, and its background appears around that.
-                    Rectangle {
-                        width: about-button.width - about-button.side;
-                        height: about-button.height;
-                        about-button := PushButton {
-                            x: 0;
+                    VerticalLayout {
+                        alignment: start;
+                        PushButton {
                             text: "About";
-                            weight: Weight.quiet;
-                            clicked => {
-                                Return.place = self.has-focus ? "about" : "";
-                                root.show-about();
-                            }
+                            place: "about";
+                            clicked => { root.show-about(); }
                         }
                     }
                 }
@@ -273,7 +437,7 @@ export component AppWindow inherits Window {
     }
 
     notices := Notices {
-        x: Theme.margin;
+        x: root.left;
         y: root.height - self.height - 16px;
         width: root.page-width;
         height: self.preferred-height;
@@ -298,7 +462,7 @@ export component AppWindow inherits Window {
     }
 
     search := SearchBox {
-        x: Theme.margin;
+        x: root.left;
         y: 20px;
         width: root.page-width;
         edited(text) => { root.look-for(text); }
@@ -307,7 +471,7 @@ export component AppWindow inherits Window {
     }
 
     if root.typed != "": Answers {
-        x: Theme.margin;
+        x: root.left;
         y: search.y + search.height + 6px;
         width: root.page-width;
         answers: root.answers;
@@ -317,15 +481,10 @@ export component AppWindow inherits Window {
         act(index, action) => { root.act-on-answer(index, action); }
     }
 
-    property <bool> is-covered: root.form.open || root.about;
+    property <bool> is-covered: root.form.open || root.about || root.question.title != "";
     changed is-covered => {
         if (!self.is-covered) {
             resting.focus();
-            if (Return.place == "add") {
-                add-button.take-focus();
-            } else if (Return.place == "about") {
-                about-button.take-focus();
-            }
             Return.go();
         }
     }
@@ -351,6 +510,11 @@ export component AppWindow inherits Window {
     if root.about: About {
         version: root.version;
         close => { root.close-about(); }
+    }
+
+    if root.question.title != "": QuestionDialog {
+        question: root.question;
+        answer(is-yes) => { root.answer-question(is-yes); }
     }
 
     // Slint copies only out of a text input.

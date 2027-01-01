@@ -15,7 +15,7 @@ mod watcher;
 mod tests;
 
 pub use kennel::{
-    CloseError, Closed, FindError, Kennel, Ready, RemoveError, StartError, StartOptions, StopError,
+    CloseError, Closed, FindError, Kennel, QuitError, Ready, RemoveError, StartError, StartOptions, StopError,
 };
 pub use monitor::{LookError, Monitor};
 pub use watcher::{WatchError, Watcher, WatcherTiming};

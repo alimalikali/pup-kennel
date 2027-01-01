@@ -55,6 +55,7 @@ pub fn run(args: Args, program: PathBuf, page: &mut Page) -> Result<(), Failure>
         }
         Some(Command::Restart { project }) => start::restart(&parts, &project, page),
         Some(Command::Stop { targets, now, yes }) => stop::stop(&parts, &targets, now, yes, page),
+        Some(Command::Quit { app, now }) => stop::quit(&parts, &app, now, page),
         Some(Command::Wake { project: Some(project), .. }) => sleep::wake(&parts, &project, page),
         Some(Command::Wake { .. }) => sleep::wake_all(&parts.supervisor, page),
         Some(Command::Sleep { project }) => sleep::sleep(&parts, &project, page),

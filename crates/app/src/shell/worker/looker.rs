@@ -11,12 +11,12 @@ use std::{
 };
 
 use kennel_core::{
-    ProjectId, Stray,
+    Mood, Overview, ProjectId, Stray,
     engine::{Kennel, Monitor},
     store::{Fingerprint, Settings},
 };
 
-use super::{lock, shorten};
+use super::{desktop::Desktop, lock, shorten, warner::Warner};
 use crate::{
     messages::{Event, Outcome, Pace},
     window::Emit,
@@ -24,6 +24,9 @@ use crate::{
 
 /// How often to see whether a followed project printed something.
 const LOG_PACE: Duration = Duration::from_millis(300);
+
+/// How often to look for trouble while the window is hidden, if somebody wants to hear of it.
+const GUARD_PACE: Duration = Duration::from_secs(30);
 
 /// How many of its last lines the window shows.
 const LOG_LINES: usize = 12;
@@ -54,6 +57,8 @@ pub struct Looker {
     settings: Settings,
     settings_seen: Option<Fingerprint>,
     followed: Option<Followed>,
+    desktop: Arc<dyn Desktop>,
+    warner: Warner,
 }
 
 /// A project whose output somebody reads.
@@ -72,6 +77,7 @@ impl Looker {
         home: PathBuf,
         strays: Arc<Mutex<Vec<Stray>>>,
         emit: Emit,
+        desktop: Arc<dyn Desktop>,
     ) -> Self {
         Self {
             kennel,
@@ -86,6 +92,8 @@ impl Looker {
             settings: Settings::default(),
             settings_seen: None,
             followed: None,
+            desktop,
+            warner: Warner::default(),
         }
     }
 
@@ -147,6 +155,9 @@ impl Looker {
 
     /// When there is something to do again, unless there is news before.
     fn next_time(&self) -> Option<Instant> {
+        if self.pace == Pace::Paused {
+            return self.settings.warnings.then(|| self.looked_at + GUARD_PACE);
+        }
         let next_look = self.looked_at.checked_add(between_looks(self.pace))?;
         let next_check = self.followed.as_ref().map(|followed| followed.checked_at + LOG_PACE);
         Some(next_check.map_or(next_look, |next_check| next_check.min(next_look)))
@@ -154,6 +165,9 @@ impl Looker {
 
     fn do_what_is_due(&mut self, now: Instant) {
         if self.pace == Pace::Paused {
+            if self.settings.warnings && now >= self.looked_at + GUARD_PACE {
+                self.guard();
+            }
             return;
         }
         if now >= self.looked_at + between_looks(self.pace) {
@@ -173,10 +187,31 @@ impl Looker {
         }
     }
 
+    /// Look only for trouble. The window is hidden, so it hears nothing.
+    fn guard(&mut self) {
+        if let Ok((overview, _)) = self.monitor.look_past_mistakes() {
+            self.warn(&overview);
+        }
+        self.looked_at = Instant::now();
+        self.read_settings();
+    }
+
+    /// Show trouble on the desktop, unless somebody looks at the window, which says the same.
+    fn warn(&mut self, overview: &Overview) {
+        let headline = &overview.headline;
+        if self.settings.warnings
+            && self.pace != Pace::Watching
+            && self.warner.should_tell(headline, Instant::now())
+        {
+            self.desktop.warn(&headline.text, headline.mood == Mood::Strained);
+        }
+    }
+
     fn look(&mut self) {
         match self.monitor.look_past_mistakes() {
             Ok((overview, mistake)) => {
                 self.problem = None;
+                self.warn(&overview);
                 (*lock(&self.strays)).clone_from(&overview.strays);
                 (self.emit)(Event::Looked(Box::new(overview)));
                 let mistake = mistake.map(|mistake| shorten(&mistake.to_string(), &self.home));

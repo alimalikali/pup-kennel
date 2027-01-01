@@ -607,6 +607,23 @@ impl Terminator for FakeLinux {
         Self::end(&mut state, &pids);
         survivor.map_or(Ok(()), |pid| Err(TerminateError::Survived(pid)))
     }
+
+    fn ask(&self, targets: &[ProcessKey], _patience: Duration) -> Result<bool, TerminateError> {
+        let mut state = self.state();
+        let pids: Vec<u32> = targets.iter().map(|target| target.pid).collect();
+        let list: Vec<String> = pids.iter().map(ToString::to_string).collect();
+        state.calls.push(format!("ask {}", list.join(" ")));
+        // An app takes its helpers along when it quits.
+        let (stays, ends): (Vec<ProcessKey>, Vec<ProcessKey>) =
+            targets.iter().partition(|target| state.immortal.contains(&target.pid));
+        let gone: Vec<u32> = ends
+            .iter()
+            .flat_map(|target| crate::rules::with_descendants(&state.snapshot, *target))
+            .map(|process| process.pid)
+            .collect();
+        Self::end(&mut state, &gone);
+        Ok(stays.is_empty())
+    }
 }
 
 /// Folders that are known in advance: every folder under `/home/ali/Dev/<name>` belongs to the project

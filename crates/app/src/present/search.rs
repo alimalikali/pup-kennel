@@ -41,6 +41,8 @@ pub enum Does {
     Copy(String),
     /// Do this to a project.
     Act(ProjectId, Action),
+    /// Quit this app, after a question.
+    Quit(String),
     /// Put this into the search box.
     Type(String),
     /// Nothing. The answer only tells something.
@@ -188,7 +190,14 @@ impl Search<'_> {
             if matches!(group.kind, GroupKind::App | GroupKind::System)
                 && !seen.contains(&group.name.as_str())
             {
-                consider(&[&group.name], &|| self.program(&group.name));
+                consider(&[&group.name], &|| {
+                    let program = self.program(&group.name);
+                    if group.kind != GroupKind::App || program.does != Does::Nothing {
+                        return program;
+                    }
+                    let title = format!("Quit {}", program.title);
+                    Answer { title, does: Does::Quit(group.name.clone()), ..program }
+                });
             }
         }
         found.sort_by_key(|(inside, _)| *inside);
@@ -439,9 +448,10 @@ mod tests {
         let answer = search(&demo_overview(), "chrome").remove(0);
         assert_eq!(
             (answer.title.as_str(), answer.detail.as_str()),
-            ("Chrome", "4.1 GB of memory, processor 21%")
+            ("Quit Chrome", "4.1 GB of memory, processor 21%")
         );
-        assert_eq!(answer.does, Does::Nothing);
+        assert_eq!(answer.does, Does::Quit("Chrome".into()));
+        assert_eq!(search(&demo_overview(), "linux")[0].does, Does::Nothing);
 
         let answer = search(&demo_overview(), "postgres").remove(0);
         assert_eq!((answer.title.as_str(), answer.detail.as_str()), ("PostgreSQL", "Holds port 5432"));

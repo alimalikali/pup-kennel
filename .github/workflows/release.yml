@@ -40,6 +40,8 @@ jobs:
           version=$(dpkg-deb --field dist/*.deb Version)
           grep --quiet --line-regexp --fixed-strings "version = \"$version\"" Cargo.toml
           cd dist
+          # A name without the version, so that one address always leads to the newest package.
+          cp "pup-kennel_${version}_amd64.deb" pup-kennel_amd64.deb
           sha256sum ./*.deb | sed 's, \./, ,' | tee SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -67,6 +69,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check SHA256SUMS
-          { echo "SHA-256:"; echo '```'; cat SHA256SUMS; echo '```'; } > notes.md
+          {
+            echo "Download \`pup-kennel_amd64.deb\` and open it, or run:"
+            echo '```bash'
+            echo 'curl -fsSL https://raw.githubusercontent.com/alimalikali/pup-kennel/main/install.sh | sh'
+            echo '```'
+            echo "[What is new](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/CHANGELOG.md)"
+            echo
+          } > notes.md
+          { echo "SHA-256:"; echo '```'; cat SHA256SUMS; echo '```'; } >> notes.md
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Pup Kennel ${GITHUB_REF_NAME#v}" \
             --notes-file notes.md ./*.deb SHA256SUMS

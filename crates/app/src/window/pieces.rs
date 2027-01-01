@@ -19,7 +19,10 @@ use slint::{
 };
 
 use super::{screen::Screen, state::State};
-use crate::messages::{Event, Outcome, Task};
+use crate::{
+    messages::{Event, Outcome, Task},
+    ui::Page,
+};
 
 /// A platform with windows that live only in memory, and with a clock that a test moves on.
 struct Headless {
@@ -109,9 +112,16 @@ impl Twins {
             return None;
         }
         let width = self.whole.width;
+        let scale = self.whole.window.scale_factor();
+        let apart = |piece: &Rgb8Pixel, whole: &Rgb8Pixel| {
+            piece.r.abs_diff(whole.r).max(piece.g.abs_diff(whole.g)).max(piece.b.abs_diff(whole.b))
+        };
+        // The icons of the sidebar are lines like those of the charts, so their edges can be blended twice, too.
+        let is_icon = |index: usize| (24.0..=44.0).contains(&((index % width) as f32 / scale));
         let pixels = self.pieces.picture.iter().zip(&self.whole.picture).enumerate();
         let wrong: Vec<_> = pixels
-            .filter(|(_, (piece, whole))| piece != whole)
+            .map(|(index, (piece, whole))| (index, apart(piece, whole)))
+            .filter(|(index, apart)| *apart > if is_icon(*index) { 48 } else { 0 })
             .map(|(index, _)| (index % width, index / width))
             .collect();
         let (left, right) = (wrong.iter().map(|at| at.0).min()?, wrong.iter().map(|at| at.0).max()?);
@@ -184,6 +194,10 @@ impl Twins {
         });
     }
 
+    fn goes_to(&mut self, page: Page) {
+        self.both(&format!("going to {page:?}"), |one| one.screen.app.invoke_go_to(page));
+    }
+
     fn escapes(&mut self) {
         self.both("closing it", |one| one.screen.did(State::escape));
     }
@@ -194,7 +208,7 @@ impl Twins {
 }
 
 fn the_page(scale: f32) {
-    let mut twins = Twins::at(1000.0, 780.0, scale);
+    let mut twins = Twins::at(1120.0, 780.0, scale);
     twins.gets_other_numbers();
     twins.wanders();
     for _ in 0..7 {
@@ -207,10 +221,25 @@ fn the_page(scale: f32) {
     twins.look_the_same();
 }
 
+fn the_other_pages(scale: f32) {
+    let mut twins = Twins::at(1120.0, 780.0, scale);
+    for page in [Page::Ports, Page::Apps, Page::Laptop] {
+        twins.goes_to(page);
+        twins.gets_other_numbers();
+        twins.wanders();
+    }
+    twins.goes_to(Page::Apps);
+    twins.both("a question", |one| one.screen.app.invoke_quit_app("Chrome".into(), true));
+    twins.presses(Key::Tab);
+    twins.escapes();
+    twins.look_the_same();
+}
+
 fn an_open_row(scale: f32) {
-    let mut twins = Twins::at(1000.0, 780.0, scale);
+    let mut twins = Twins::at(1120.0, 780.0, scale);
     let ledgerly = ProjectId::from_name("Ledgerly");
-    twins.clicks(450.0, 278.0);
+    twins.goes_to(Page::Projects);
+    twins.clicks(600.0, 166.0);
     let log = |count: usize| Event::Log(ledgerly.clone(), vec!["ready".into(); count]);
     twins.hears("a log", &log(3));
     twins.hears("more of it", &log(12));
@@ -219,12 +248,12 @@ fn an_open_row(scale: f32) {
     twins.wanders();
     twins.hears("a task", &Event::Began(Task::Restart(ledgerly)));
     twins.gets_other_numbers();
-    twins.clicks(450.0, 245.0);
+    twins.clicks(600.0, 133.0);
     twins.look_the_same();
 }
 
 fn answers_and_messages(scale: f32) {
-    let mut twins = Twins::at(1000.0, 780.0, scale);
+    let mut twins = Twins::at(1120.0, 780.0, scale);
     twins.presses(Key::Tab);
     twins.does("typing", &WindowEvent::KeyPressed { text: "e".into() });
     twins.presses(Key::DownArrow);
@@ -275,6 +304,11 @@ fn draws_pieces_of_the_page_at_scale_1_25() {
 #[test]
 fn draws_pieces_of_the_page_at_scale_1_5() {
     the_page(1.5);
+}
+
+#[test]
+fn draws_pieces_of_the_other_pages() {
+    the_other_pages(1.25);
 }
 
 #[test]

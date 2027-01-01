@@ -1,0 +1,34 @@
+name: Something is wrong
+description: Pup Kennel does not do what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Start a project with …
+        2. Press …
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `kennel doctor` and `kennel --version`
+      description: Read it first, and remove what is private.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your Linux and desktop
+      placeholder: Linux Mint 22, Cinnamon, X11
+    validations:
+      required: true

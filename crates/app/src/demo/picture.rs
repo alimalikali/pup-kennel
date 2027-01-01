@@ -23,11 +23,11 @@ use slint::{
 
 use super::{
     laptop::{Data, Laptop},
-    worker::{failure, log, suggestion},
+    worker::{failure, log, startup, suggestion},
 };
 use crate::{
     messages::{Event, Outcome, Task},
-    ui::Action,
+    ui::{Action, Page},
     window::Screen,
 };
 
@@ -46,7 +46,7 @@ pub struct Wanted {
 impl Wanted {
     /// Read `[--data NAME] [--screenshot FILE] [--size WxH] [--scale N] [--show THING,THING]`.
     pub fn read(mut arguments: impl Iterator<Item = String>) -> Result<Self, String> {
-        let mut wanted = Self { size: (1000, 780), scale: 1.0, ..Self::default() };
+        let mut wanted = Self { size: (1120, 780), scale: 1.0, ..Self::default() };
         while let Some(name) = arguments.next() {
             let value = arguments.next().ok_or_else(|| format!("{name} needs a value"))?;
             let wrong = || format!("{name} can't be {value}");
@@ -125,6 +125,17 @@ fn show(screen: &Screen, thing: &str) -> Result<(), String> {
             screen.hear(Event::Looked(Box::new(Laptop::new(Data::Empty).look())));
             screen.draw();
         }
+        "projects" => screen.app.invoke_go_to(Page::Projects),
+        "ports" => screen.app.invoke_go_to(Page::Ports),
+        "apps" => screen.app.invoke_go_to(Page::Apps),
+        "laptop" => {
+            screen.app.invoke_go_to(Page::Laptop);
+            screen.hear(Event::Startup(startup()));
+            screen.draw();
+        }
+        "quit" => screen.app.invoke_quit_app("Chrome".into(), false),
+        "force" => screen.app.invoke_quit_app("Chrome".into(), true),
+        "system" => screen.app.invoke_act_on_port("5432".into(), Action::Stop),
         "bottom" => screen.app.invoke_scroll_to_end(),
         "about" => screen.app.invoke_show_about(),
         "form" => {

@@ -1,63 +1,126 @@
-//! The numbers under the sentence.
+//! The numbers about the laptop, and how they changed.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, fmt::Write as _};
 
 use kennel_core::{
     Battery, BatteryState, Machine,
-    words::{bytes, duration, percent, rate},
+    words::{bytes, duration, installed_gigabytes, percent, rate},
 };
 
-use crate::ui::Reading;
+use crate::ui::{Chart, Reading, Tone};
 
-/// How many looks the small lines cover. A minute, while somebody watches.
+/// How many looks the lines cover. A minute, while somebody watches.
 const LOOKS: usize = 60;
 /// Fewer looks than this are a speck and not a line.
 const FEWEST_LOOKS: usize = 5;
-/// The box of a small line.
-const WIDTH: f32 = 64.0;
-const HEIGHT: f32 = 18.0;
+/// The box of a line. The window stretches it.
+const WIDTH: f32 = 300.0;
+const HEIGHT: f32 = 60.0;
 /// Room for the thickness of the line.
 const EDGE: f32 = 2.0;
+/// Traffic below this, in bytes per second, doesn't fill the height, so that silence looks like silence.
+const SOME_TRAFFIC: f32 = 200_000.0;
 
-/// What the processor and the memory did in the last looks, in percent.
+/// So that steady traffic doesn't look like the most there can be.
+const HEADROOM: f32 = 1.3;
+
+/// What the laptop did in the last looks.
 #[derive(Debug, Default)]
 pub struct History {
     processor: VecDeque<f32>,
     memory: VecDeque<f32>,
+    network: VecDeque<f32>,
+    disk: VecDeque<f32>,
 }
 
 impl History {
     /// Remember a look.
     pub fn note(&mut self, machine: &Machine) {
-        for (line, value) in
-            [(&mut self.processor, machine.cpu), (&mut self.memory, machine.memory.share() * 100.0)]
-        {
+        let sum = |traffic: kennel_core::Throughput| traffic.incoming.saturating_add(traffic.outgoing) as f32;
+        for (line, value) in [
+            (&mut self.processor, machine.cpu.clamp(0.0, 100.0)),
+            (&mut self.memory, machine.memory.share().clamp(0.0, 1.0) * 100.0),
+            (&mut self.network, sum(machine.network)),
+            (&mut self.disk, sum(machine.disk_traffic)),
+        ] {
             if line.len() == LOOKS {
                 line.pop_front();
             }
-            line.push_back(value.clamp(0.0, 100.0));
+            line.push_back(value);
         }
     }
 }
 
-/// What the laptop has, in a fixed order. A laptop without a battery or a sensor has fewer numbers.
-pub fn readings(machine: &Machine, history: &History) -> Vec<Reading> {
-    let plain =
-        |name: &str, value: String| Reading { name: name.into(), value: value.into(), line: "".into() };
-    let mut readings = vec![
-        Reading { line: path(&history.processor, 20.0).into(), ..plain("Processor", percent(machine.cpu)) },
-        Reading {
-            line: path(&history.memory, 10.0).into(),
-            ..plain("Memory", format!("{} used", bytes(machine.memory.used)))
-        },
-    ];
-    readings.extend(machine.temperature.map(|degrees| plain("Temperature", format!("{degrees:.0} °C"))));
-    readings.extend(machine.battery.map(|battery| plain("Battery", charge(battery))));
-    if machine.disk.total > 0 {
-        readings.push(plain("Disk", format!("{} free", bytes(machine.disk.free()))));
+/// The four lines: processor, memory, network and disk.
+pub fn charts(machine: &Machine, history: &History) -> Vec<Chart> {
+    let chart = |name: &str, value: String, detail: String, tone: Tone, line: &VecDeque<f32>, top: f32| {
+        let (line, area) = path(line, top);
+        Chart {
+            name: name.into(),
+            value: value.into(),
+            detail: detail.into(),
+            tone,
+            line: line.into(),
+            area: area.into(),
+        }
+    };
+    let busiest = |line: &VecDeque<f32>| line.iter().copied().fold(SOME_TRAFFIC, f32::max) * HEADROOM;
+    let worried = |is_worried: bool| if is_worried { Tone::Warning } else { Tone::Quiet };
+    let (memory, disk) = (machine.memory, machine.disk_traffic);
+    vec![
+        chart(
+            "Processor",
+            percent(machine.cpu),
+            format!("of {} cores", machine.cores),
+            worried(machine.cpu >= 80.0),
+            &history.processor,
+            100.0,
+        ),
+        chart(
+            "Memory",
+            bytes(memory.used),
+            format!("of {} GB", installed_gigabytes(memory.total)),
+            worried(memory.share() >= 0.85),
+            &history.memory,
+            100.0,
+        ),
+        chart(
+            "Network",
+            rate(machine.network.incoming),
+            format!("in, {} out", rate(machine.network.outgoing)),
+            Tone::Quiet,
+            &history.network,
+            busiest(&history.network),
+        ),
+        chart(
+            "Disk",
+            rate(disk.incoming.saturating_add(disk.outgoing)),
+            format!("{} free", bytes(machine.disk.free())),
+            worried(machine.disk.total > 0 && machine.disk.share() > 0.95),
+            &history.disk,
+            busiest(&history.disk),
+        ),
+    ]
+}
+
+/// What has no line. A laptop without a battery or a sensor has fewer numbers.
+pub fn readings(machine: &Machine) -> Vec<Reading> {
+    let plain = |name: &str, value: String, is_worrying: bool| Reading {
+        name: name.into(),
+        value: value.into(),
+        tone: if is_worrying { Tone::Warning } else { Tone::Quiet },
+    };
+    let mut readings = Vec::new();
+    readings.extend(
+        machine.temperature.map(|degrees| plain("Temperature", format!("{degrees:.0} °C"), degrees >= 85.0)),
+    );
+    readings.extend(machine.battery.map(|battery| {
+        let is_low = battery.percent <= 15 && battery.state == BatteryState::Discharging;
+        plain("Battery", charge(battery), is_low)
+    }));
+    if machine.swap.total > 0 {
+        readings.push(plain("Swap", format!("{} used", bytes(machine.swap.used)), false));
     }
-    let network = machine.network;
-    readings.push(plain("Network", format!("{} in, {} out", rate(network.incoming), rate(network.outgoing))));
     readings
 }
 
@@ -71,29 +134,23 @@ fn charge(battery: Battery) -> String {
     }
 }
 
-/// A small line that grows from the left and moves on once it is full. Changes smaller than `calm` percent
-/// points don't fill the height, so that noise looks like noise.
-fn path(values: &VecDeque<f32>, calm: f32) -> String {
-    use std::fmt::Write as _;
-
+/// A line that ends at the right edge with the newest value, and the area below it. `top` fills the height.
+fn path(values: &VecDeque<f32>, top: f32) -> (String, String) {
     if values.len() < FEWEST_LOOKS {
-        return String::new();
+        return (String::new(), String::new());
     }
-    let lowest = values.iter().copied().fold(f32::MAX, f32::min);
-    let highest = values.iter().copied().fold(f32::MIN, f32::max);
-    let span = (highest - lowest).max(calm);
-    let bottom = f32::midpoint(lowest, highest) - span / 2.0;
-    let step = (WIDTH - 2.0 * EDGE) / (LOOKS - 1) as f32;
-
-    let mut path = String::with_capacity(values.len() * 11);
+    let step = WIDTH / (LOOKS - 1) as f32;
+    let begin = WIDTH - step * (values.len() - 1) as f32;
+    let mut line = String::with_capacity(values.len() * 12);
     for (index, value) in values.iter().enumerate() {
-        let across = EDGE + index as f32 * step;
-        let down = HEIGHT - EDGE - (value - bottom) / span * (HEIGHT - 2.0 * EDGE);
+        let across = begin + index as f32 * step;
+        let down = HEIGHT - EDGE - (value / top).clamp(0.0, 1.0) * (HEIGHT - 2.0 * EDGE);
         let command = if index == 0 { 'M' } else { 'L' };
         // Writing to a String can't fail.
-        let _ = write!(path, "{command}{across:.1} {down:.1}");
+        let _ = write!(line, "{command}{across:.1} {down:.1}");
     }
-    path
+    let area = format!("{line}L{WIDTH:.1} {HEIGHT:.1}L{begin:.1} {HEIGHT:.1}Z");
+    (line, area)
 }
 
 #[cfg(test)]
@@ -104,32 +161,37 @@ mod tests {
 
     use super::*;
 
-    fn texts(machine: &Machine) -> Vec<String> {
-        readings(machine, &History::default())
-            .iter()
-            .map(|reading| format!("{} {}", reading.name, reading.value))
-            .collect()
-    }
-
     #[test]
-    fn shows_the_numbers_of_the_drawing() {
+    fn shows_the_numbers_of_the_sample_laptop() {
+        let machine = demo_overview().machine;
+        let charts = charts(&machine, &History::default());
+        let charts: Vec<_> =
+            charts.iter().map(|chart| format!("{} {} {}", chart.name, chart.value, chart.detail)).collect();
         assert_eq!(
-            texts(&demo_overview().machine),
+            charts,
             [
-                "Processor 18%",
-                "Memory 11 GB used",
-                "Temperature 58 °C",
-                "Battery 64%, 2 h 10 min left",
-                "Disk 164 GB free",
+                "Processor 18% of 8 cores",
+                "Memory 11 GB of 16 GB",
                 "Network 342 KB/s in, 41 KB/s out",
+                "Disk 1.5 MB/s 164 GB free",
             ]
         );
+        let readings = readings(&machine);
+        let readings: Vec<_> = readings.iter().map(|one| format!("{} {}", one.name, one.value)).collect();
+        assert_eq!(readings, ["Temperature 58 °C", "Battery 64%, 2 h 10 min left", "Swap 220 MB used"]);
     }
 
     #[test]
     fn leaves_out_what_the_laptop_does_not_have() {
-        let machine = Machine { cores: 4, ..Machine::default() };
-        assert_eq!(texts(&machine), ["Processor 0%", "Memory 0 MB used", "Network 0 KB/s in, 0 KB/s out"]);
+        assert_eq!(readings(&Machine { cores: 4, ..Machine::default() }), []);
+    }
+
+    #[test]
+    fn what_is_worrying_has_another_colour() {
+        let machine = Machine { cpu: 92.0, temperature: Some(91.0), ..demo_overview().machine };
+        assert_eq!(charts(&machine, &History::default())[0].tone, Tone::Warning);
+        assert_eq!(readings(&machine)[0].tone, Tone::Warning);
+        assert_eq!(readings(&machine)[1].tone, Tone::Quiet);
     }
 
     #[test]
@@ -142,41 +204,42 @@ mod tests {
         assert_eq!(battery(BatteryState::Idle, None), "64%, plugged in");
     }
 
+    fn points(line: &str) -> Vec<(f32, f32)> {
+        let point = |text: &str| {
+            let (x, y) = text.split_once(' ')?;
+            Some((x.parse().unwrap(), y.parse().unwrap()))
+        };
+        line.split(['M', 'L']).filter_map(point).collect()
+    }
+
     #[test]
     fn draws_the_last_sixty_looks_inside_the_box() {
         let mut history = History::default();
-        assert_eq!(path(&history.processor, 20.0), "");
         for look in 0..200_u16 {
             history.note(&Machine { cpu: f32::from(look % 101), ..Machine::default() });
         }
-        let line = path(&history.processor, 20.0);
-        let numbers: Vec<f32> =
-            line.split(['M', 'L', ' ']).filter(|text| !text.is_empty()).map(|n| n.parse().unwrap()).collect();
-        assert_eq!(numbers.len(), 2 * LOOKS);
-        assert!(numbers.iter().step_by(2).all(|x| (0.0..=WIDTH).contains(x)));
-        assert!(numbers.iter().skip(1).step_by(2).all(|y| (0.0..=HEIGHT).contains(y)));
-        assert!((numbers[118] - (WIDTH - EDGE)).abs() < 0.01, "the newest value is at the right edge");
+        let points = points(&path(&history.processor, 100.0).0);
+        assert_eq!(points.len(), LOOKS);
+        assert!(points.iter().all(|(x, y)| (0.0..=WIDTH).contains(x) && (0.0..=HEIGHT).contains(y)));
+        assert!((points[LOOKS - 1].0 - WIDTH).abs() < 0.1, "the newest value is at the right edge");
     }
 
     #[test]
-    fn keeps_small_changes_small() {
-        let height = |values: &[f32]| {
-            let line = path(&values.iter().copied().collect(), 20.0);
-            let ys: Vec<f32> = line
-                .split(['M', 'L'])
-                .filter_map(|point| point.split_once(' '))
-                .map(|(_, y)| y.parse().unwrap())
-                .collect();
-            ys.iter().copied().fold(f32::MIN, f32::max) - ys.iter().copied().fold(f32::MAX, f32::min)
-        };
-        assert!(height(&[10.0, 12.0, 10.0, 12.0, 10.0]) < 2.0);
-        assert!((height(&[10.0, 90.0, 10.0, 90.0, 10.0]) - 14.0).abs() < 0.1);
-    }
-
-    #[test]
-    fn a_new_line_grows_from_the_left() {
-        let line = |looks: usize| path(&vec![10.0; looks].into(), 20.0);
+    fn a_line_begins_once_it_says_something_and_keeps_the_newest_value_at_the_right() {
+        let line = |looks: usize| path(&vec![10.0; looks].into(), 100.0).0;
         assert_eq!(line(FEWEST_LOOKS - 1), "", "a speck says nothing");
-        assert!(line(FEWEST_LOOKS).starts_with("M2.0 "), "{}", line(FEWEST_LOOKS));
+        let points = points(&line(FEWEST_LOOKS));
+        assert!((points.last().unwrap().0 - WIDTH).abs() < 0.1, "{points:?}");
+    }
+
+    #[test]
+    fn little_traffic_looks_little() {
+        let mut history = History::default();
+        for _ in 0..10 {
+            let network = kennel_core::Throughput { incoming: 2000, outgoing: 0 };
+            history.note(&Machine { network, ..Machine::default() });
+        }
+        let charts = charts(&Machine::default(), &history);
+        assert!(points(&charts[2].line).iter().all(|(_, y)| *y > HEIGHT - 2.0 * EDGE));
     }
 }

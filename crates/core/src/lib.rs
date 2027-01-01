@@ -3,6 +3,7 @@
 //! The crate has no knowledge of `/proc`, netlink or systemd. It asks for those facts through the
 //! traits in [`traits`], so every rule can be tested without a running system.
 
+pub mod autostart;
 pub mod detect;
 pub mod engine;
 pub mod import;

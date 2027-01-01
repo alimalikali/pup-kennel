@@ -11,6 +11,7 @@ use std::{
 
 use kennel_core::{
     Draft, Exit, ExitReason, Port, ProjectId, ProjectState,
+    autostart::{AutostartError, StartupProgram},
     store::{ProjectStore, Settings},
     testing::{FakeClock, FakeLinux, UID, port},
     traits::{Stop, Supervisor, SystemClock},
@@ -61,6 +62,18 @@ impl Desktop for PretendDesktop {
 
     fn open_file(&self, path: &Path) -> Result<(), LaunchError> {
         self.ask(format!("file {}", path.display()))
+    }
+
+    fn startup(&self) -> Vec<StartupProgram> {
+        Vec::new()
+    }
+
+    fn switch_startup(&self, id: &str, is_on: bool) -> Result<(), AutostartError> {
+        self.ask(format!("startup {id} {is_on}")).map_err(|_| AutostartError::Gone(id.to_owned()))
+    }
+
+    fn warn(&self, text: &str, _is_urgent: bool) {
+        lock(&self.asked).push(format!("warning {text}"));
     }
 }
 
@@ -134,7 +147,7 @@ impl Laptop {
             Monitor::new(Box::new(linux.probe()), Arc::new(linux.clone()), self.store(), UID, home.clone());
         let (sender, events) = mpsc::channel();
         let emit: Emit = Arc::new(move |event| drop(sender.send(event)));
-        let (requests, unfinished) = start(Arc::new(kennel), monitor, home, emit, Box::new(desktop));
+        let (requests, unfinished) = start(Arc::new(kennel), monitor, home, emit, Arc::new(desktop));
         let window = Window { requests, events, unfinished };
         assert!(matches!(window.next(), Event::Looked(_)), "the window waits for the first look");
         assert_eq!(window.next(), Event::Settings(Settings::default()));
@@ -621,7 +634,7 @@ fn a_folder_says_what_it_is() {
 fn settings_are_saved_and_told() {
     let laptop = Laptop::new();
     let window = laptop.window();
-    let on = Settings { tray_icon: true };
+    let on = Settings { tray_icon: true, ..Settings::default() };
     window.ask(Request::SetSettings(on.clone()));
     assert_eq!(window.news(), Event::Settings(on.clone()));
     assert_eq!(laptop.store().load().unwrap().settings, on);
@@ -677,4 +690,47 @@ fn what_was_asked_for_is_done_also_when_the_window_closes() {
     window.unfinished.wait();
     assert!(person.is_finished(), "it did not wait for the restart");
     assert_eq!(laptop.linux.calls().last().unwrap(), "start web");
+}
+
+#[test]
+fn an_app_that_stays_open_is_forced_only_when_somebody_says_so() {
+    let laptop = Laptop::new();
+    laptop.linux.process(600, 900, "chrome").exe("/opt/google/chrome/chrome").uses(300, 0, 0.0);
+    laptop.linux.state().immortal.push(600);
+    let window = laptop.window();
+    let quit = |how| Task::QuitApp { name: "Chrome".into(), how };
+    let Outcome::Failed { offer, .. } = window.does(&quit(Stop::Gently)) else { panic!("it can't quit") };
+    assert_eq!(offer, Some(Offer::Instead("Force quit".into(), quit(Stop::Now))));
+    laptop.linux.state().immortal.clear();
+    assert_eq!(window.does(&quit(Stop::Now)), said("Chrome has quit"));
+}
+
+#[test]
+fn a_startup_switch_reaches_the_desktop_and_the_list_comes_back() {
+    let asked = Arc::default();
+    let desktop = PretendDesktop { asked: Arc::clone(&asked), ..PretendDesktop::default() };
+    let window = Laptop::new().window_with(desktop, Box::new(SystemClock::default()));
+    let task = Task::SwitchStartup { id: "a.desktop".into(), is_on: false };
+    window.ask(Request::Do(task.clone()));
+    assert_eq!(window.news(), Event::Began(task.clone()));
+    assert_eq!(window.news(), Event::Startup(Vec::new()));
+    assert_eq!(window.news(), Event::Ended(task, Outcome::Done(None)));
+    assert_eq!(*lock(&asked), ["startup a.desktop false"]);
+}
+
+#[test]
+fn trouble_is_shown_on_the_desktop_only_while_nobody_looks() {
+    let laptop = Laptop::new();
+    laptop.linux.state().snapshot.machine.temperature = Some(97.0);
+    let asked = Arc::default();
+    let desktop = PretendDesktop { asked: Arc::clone(&asked), ..PretendDesktop::default() };
+    let window = laptop.window_with(desktop, Box::new(SystemClock::default()));
+    window.ask(Request::Pace(Pace::Background));
+    let start = Instant::now();
+    while lock(&asked).is_empty() {
+        assert!(start.elapsed() < LONG, "no warning came");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(lock(&asked)[0].starts_with("warning Your laptop is very hot"), "{asked:?}");
+    assert_eq!(lock(&asked).len(), 1);
 }

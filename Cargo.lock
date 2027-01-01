@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "kennel-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-core",
  "kennel-core",
@@ -2377,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "kennel-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "kennel-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2405,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "kennel-probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kennel-core",
  "rustix 1.1.7",
@@ -2414,7 +2414,7 @@ dependencies = [
 
 [[package]]
 name = "kennel-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-core",
  "kennel-core",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "kennel-speed"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rustix 1.1.7",
  "x11rb",

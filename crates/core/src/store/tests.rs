@@ -99,13 +99,13 @@ fn every_field_survives_saving() {
     };
     let first = store.add(full.clone()).unwrap();
     let second = store.add(laptop.draft("Payroll")).unwrap();
-    store.set_settings(Settings { tray_icon: true }).unwrap();
+    store.set_settings(Settings { tray_icon: true, ..Settings::default() }).unwrap();
     store.add_port_names(&BTreeMap::from([(port(5432), "database".into())])).unwrap();
 
     let saved = laptop.store().load().unwrap();
     assert_eq!(saved.projects, [first.clone(), second]);
     assert_eq!(Draft::from(first), full);
-    assert_eq!(saved.settings, Settings { tray_icon: true });
+    assert_eq!(saved.settings, Settings { tray_icon: true, ..Settings::default() });
     assert_eq!(saved.port_names, BTreeMap::from([(port(5432), "database".into())]));
 }
 
@@ -138,6 +138,7 @@ auto_sleep_minutes = 30
 
 [settings]
 tray_icon = false
+warnings = true
 ",
         laptop.dir("ledgerly").display()
     );
@@ -353,7 +354,10 @@ fn mistakes_are_named_with_their_line_and_never_overwritten() {
         assert!(matches!(store.add(laptop.draft("New")), Err(StoreError::Broken { .. })));
         assert!(matches!(store.update(&id, laptop.draft("New")), Err(StoreError::Broken { .. })));
         assert!(matches!(store.remove(&id), Err(StoreError::Broken { .. })));
-        assert!(matches!(store.set_settings(Settings { tray_icon: true }), Err(StoreError::Broken { .. })));
+        assert!(matches!(
+            store.set_settings(Settings { tray_icon: true, ..Settings::default() }),
+            Err(StoreError::Broken { .. })
+        ));
         assert_eq!(laptop.text(), text);
     }
 }

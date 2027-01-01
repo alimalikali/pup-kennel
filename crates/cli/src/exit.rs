@@ -4,7 +4,7 @@ use std::{fmt, process::ExitCode};
 
 use kennel_core::{
     HolderKind,
-    engine::{CloseError, FindError, LookError, RemoveError, StartError, StopError, WatchError},
+    engine::{CloseError, FindError, LookError, QuitError, RemoveError, StartError, StopError, WatchError},
     import::ImportError,
     paths::PathsError,
     store::StoreError,
@@ -178,6 +178,20 @@ impl Problem for CloseError {
             Self::NotADevServer { .. } => Exit::Undecided,
             Self::NeedsRoot { .. } => Exit::NotYours,
             Self::TakenAgain { .. } => Exit::Failed,
+            Self::Terminate(problem) => problem.exit(),
+            Self::Supervisor(problem) => problem.exit(),
+            Self::Probe(problem) => problem.exit(),
+            Self::Store(problem) => problem.exit(),
+        }
+    }
+}
+
+impl Problem for QuitError {
+    fn exit(&self) -> Exit {
+        match self {
+            Self::NotOpen(_) => Exit::NotThere,
+            Self::StillOpen(_) => Exit::Undecided,
+            Self::RunsKennel(_) => Exit::Failed,
             Self::Terminate(problem) => problem.exit(),
             Self::Supervisor(problem) => problem.exit(),
             Self::Probe(problem) => problem.exit(),

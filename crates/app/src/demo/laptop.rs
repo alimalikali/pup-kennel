@@ -118,6 +118,12 @@ impl Laptop {
         }
     }
 
+    /// An app is gone.
+    pub fn quit(&mut self, name: &str) {
+        self.overview.groups.retain(|group| group.name != name);
+        self.overview.ports.retain(|row| row.holder.name != name);
+    }
+
     /// Stop whoever holds this port.
     pub fn close(&mut self, port: Port) {
         match self.row(port).map(|row| row.holder.kind.clone()) {

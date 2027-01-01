@@ -2,20 +2,27 @@
 
 use std::path::PathBuf;
 
-use kennel_core::{Mood, Overview, ProcessKey, ProjectId, Stray, store::Settings, traits::Stop};
+use kennel_core::{
+    Mood, Overview, ProcessKey, ProjectId, Stray, autostart::StartupProgram, store::Settings, traits::Stop,
+};
 
 use super::{form::Form, notices::Notices, search::SearchBox};
 use crate::{
     messages::{Event, Offer, Outcome, Pace, Request, Task},
     present::{
+        apps::apps,
         entries,
         memory::memory,
-        ports::ports,
-        readings::{History, readings},
+        ports::{self, ports},
+        question::{Question, Then},
+        readings::{History, charts, readings},
         search::{Does, answers},
         sentence::sentence,
     },
-    ui::{self, Action, Entry, Field, FormView, Found, MemoryPart, Opened, PortItem, Reading, Trouble},
+    ui::{
+        self, Action, AppItem, Chart, Entry, Field, FormView, Found, MemoryPart, Opened, Page, PortFilter,
+        PortItem, Reading, StartupItem, Trouble,
+    },
 };
 
 /// What the window should do after something happened.
@@ -35,11 +42,16 @@ pub enum Effect {
 
 /// Everything the window shows, ready to be drawn.
 #[derive(Debug, Default, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "each one is a thing to draw")]
 pub struct View {
     pub headline: String,
     pub mood: ui::Mood,
+    pub page: Page,
+    pub charts: Vec<Chart>,
     pub readings: Vec<Reading>,
     pub projects: Vec<Entry>,
+    /// The projects that run, for the overview.
+    pub awake: Vec<Entry>,
     /// Nothing is saved yet, so the window says how to begin.
     pub no_projects: bool,
     pub opened: Opened,
@@ -47,8 +59,17 @@ pub struct View {
     pub stop_all: String,
     pub others: Vec<Entry>,
     pub ports: Vec<PortItem>,
+    pub port_filter: PortFilter,
+    /// How many ports there are, how many of projects and dev servers, and how many others can reach.
+    pub port_counts: [usize; 3],
+    pub apps: Vec<AppItem>,
+    pub by_processor: bool,
+    pub startup: Vec<StartupItem>,
     pub memory: Vec<MemoryPart>,
     pub panel_icon: bool,
+    pub warnings: bool,
+    /// What waits for a yes or a no. Empty when nothing does.
+    pub question: ui::Question,
     pub typed: String,
     pub answers: Vec<Found>,
     pub selected_answer: usize,
@@ -80,6 +101,11 @@ pub struct State {
     settings: Settings,
     search: SearchBox,
     form: Option<Form>,
+    page: Page,
+    port_filter: PortFilter,
+    by_processor: bool,
+    startup: Vec<StartupProgram>,
+    question: Option<Question>,
     /// Whether the text about the app is shown.
     about: bool,
     notices: Notices,
@@ -135,6 +161,7 @@ impl State {
             }
             Event::Picked(Some(dir)) => effects = self.with_form(|form| form.picked(dir)),
             Event::NoFolderDialog => effects = self.with_form(Form::has_no_dialog),
+            Event::Startup(programs) => self.startup = programs,
             Event::Settings(settings) => self.settings = settings,
             Event::Problem(problem) => self.notices.warn(&problem),
             Event::Show => effects.push(Effect::ComeForward),
@@ -160,6 +187,9 @@ impl State {
 
     /// Somebody pressed Esc: close what is open, one thing at a time.
     pub fn escape(&mut self) -> Vec<Effect> {
+        if self.question.is_some() {
+            return self.answer(false);
+        }
         if self.about {
             return self.close_about();
         }
@@ -170,6 +200,82 @@ impl State {
             return self.look_for("");
         }
         if self.notices.close() { Vec::new() } else { self.close_row() }
+    }
+
+    /// Somebody wants to see another page.
+    pub fn go_to(&mut self, page: Page) -> Vec<Effect> {
+        if self.page == page {
+            return Vec::new();
+        }
+        self.page = page;
+        let mut effects = self.close_row();
+        if page == Page::Laptop {
+            effects.push(Effect::Ask(Request::ListStartup));
+        }
+        effects
+    }
+
+    /// Do a task, and ask first if it can do harm.
+    fn ask_or_begin(&mut self, task: Task) -> Vec<Effect> {
+        match self.overview.as_ref().and_then(|overview| Question::before(&task, overview)) {
+            Some(question) => {
+                self.question = Some(question);
+                Vec::new()
+            }
+            None => self.begin(task),
+        }
+    }
+
+    /// Somebody said yes or no.
+    pub fn answer(&mut self, is_yes: bool) -> Vec<Effect> {
+        match self.question.take().filter(|_| is_yes).map(|question| question.then) {
+            Some(Then::Do(task)) => self.begin(task),
+            Some(Then::Copy(command)) => self.copy(command),
+            None => Vec::new(),
+        }
+    }
+
+    /// Somebody pressed a button of an app.
+    pub fn quit_app(&mut self, name: &str, is_forced: bool) -> Vec<Effect> {
+        let how = if is_forced { Stop::Now } else { Stop::Gently };
+        self.ask_or_begin(Task::QuitApp { name: name.to_owned(), how })
+    }
+
+    /// Somebody pressed a button of a port.
+    pub fn act_on_port(&mut self, port: &str, action: Action) -> Vec<Effect> {
+        let Ok(port) = port.parse() else { return Vec::new() };
+        match action {
+            Action::Open => vec![Effect::Ask(Request::OpenPage(port))],
+            Action::Stop => self.ask_or_begin(Task::ClosePort { port, sure: false }),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn filter_ports(&mut self, filter: PortFilter) -> Vec<Effect> {
+        self.port_filter = filter;
+        Vec::new()
+    }
+
+    pub fn sort_apps(&mut self, by_processor: bool) -> Vec<Effect> {
+        self.by_processor = by_processor;
+        Vec::new()
+    }
+
+    /// Somebody moved the switch of a program that starts at login.
+    pub fn switch_startup(&mut self, id: &str) -> Vec<Effect> {
+        let Some(program) = self.startup.iter().find(|program| program.id == id) else { return Vec::new() };
+        let task = Task::SwitchStartup { id: id.to_owned(), is_on: !program.is_on };
+        if program.is_on && program.from_system {
+            self.question = Some(Question::about_startup(&program.name, task));
+            return Vec::new();
+        }
+        self.begin(task)
+    }
+
+    /// Somebody moved the switch for messages on the desktop.
+    pub fn toggle_warnings(&mut self) -> Vec<Effect> {
+        self.settings.warnings = !self.settings.warnings;
+        vec![Effect::Ask(Request::SetSettings(self.settings.clone()))]
     }
 
     pub fn show_about(&mut self) -> Vec<Effect> {
@@ -227,7 +333,8 @@ impl State {
         match self.notices.offer().cloned() {
             Some(Offer::Instead(_, task)) => {
                 self.notices.close();
-                self.begin(task)
+                // The button already said what it does, except when work can get lost.
+                if matches!(task, Task::QuitApp { .. }) { self.ask_or_begin(task) } else { self.begin(task) }
             }
             Some(Offer::Copy(command)) => self.copy(command),
             None => Vec::new(),
@@ -253,7 +360,7 @@ impl State {
             Action::Sleep => self.begin(Task::Sleep(id)),
             Action::Stop => self.begin(Task::Stop { id, how: Stop::Gently }),
             Action::Restart => self.begin(Task::Restart(id)),
-            Action::ForceStop => self.begin(Task::Stop { id, how: Stop::Now }),
+            Action::ForceStop => self.ask_or_begin(Task::Stop { id, how: Stop::Now }),
             Action::Open => {
                 let port =
                     self.view_of(&id).and_then(|view| view.ports.first().copied().or(view.project.port));
@@ -375,6 +482,7 @@ impl State {
             Does::Close { port, sure } => self.begin(Task::ClosePort { port, sure }),
             Does::StopServer(key) => self.begin(Task::StopStrays(vec![key])),
             Does::Copy(command) => self.copy(command),
+            Does::Quit(name) => self.quit_app(&name, false),
             Does::Act(id, action) => self.act_on_project(id.as_str(), action),
         };
         self.look_for("");
@@ -432,9 +540,26 @@ impl State {
             .filter(move |stray| stray.saved_as.is_none() && stray.left_running == left_running)
     }
 
+    fn startup_item(&self, program: &StartupProgram) -> StartupItem {
+        let is_switching = |task: &Task| matches!(task, Task::SwitchStartup { id, .. } if *id == program.id);
+        StartupItem {
+            id: program.id.as_str().into(),
+            name: program.name.as_str().into(),
+            about: program.about.as_str().into(),
+            is_on: program.is_on,
+            busy: self.running.iter().any(is_switching),
+        }
+    }
+
     /// What to draw now.
     pub fn view(&self) -> View {
         let view = View {
+            page: self.page,
+            port_filter: self.port_filter,
+            by_processor: self.by_processor,
+            startup: self.startup.iter().map(|program| self.startup_item(program)).collect(),
+            question: self.question.as_ref().map(Question::view).unwrap_or_default(),
+            warnings: self.settings.warnings,
             panel_icon: self.settings.tray_icon,
             typed: self.search.typed().to_owned(),
             answers: self.search.found(),
@@ -452,6 +577,7 @@ impl State {
         let Some(overview) = &self.overview else {
             return View { headline: "Looking at your laptop…".to_owned(), ..view };
         };
+        let projects = entries::projects(overview, &self.running, &self.home);
         let left_running = entries::strays(self.strays(true), &self.running, overview.taken_at);
         View {
             headline: sentence(&overview.headline.text),
@@ -460,8 +586,10 @@ impl State {
                 Mood::Watch => ui::Mood::Watch,
                 Mood::Strained => ui::Mood::Strained,
             },
-            readings: readings(&overview.machine, &self.history),
-            projects: entries::projects(overview, &self.running, &self.home),
+            charts: charts(&overview.machine, &self.history),
+            readings: readings(&overview.machine),
+            awake: projects.iter().filter(|entry| entry.can_stop).cloned().collect(),
+            projects,
             no_projects: overview.projects.is_empty() && !self.has_mistake,
             opened: self
                 .open
@@ -476,7 +604,9 @@ impl State {
             },
             left_running,
             others: entries::strays(self.strays(false), &self.running, overview.taken_at),
-            ports: ports(overview),
+            ports: ports(overview, &self.running, self.port_filter),
+            port_counts: ports::counts(overview),
+            apps: apps(overview, &self.running, self.by_processor),
             memory: memory(&overview.groups, &overview.machine, self.width),
             ..view
         }
@@ -701,14 +831,15 @@ mod tests {
     #[test]
     fn the_switch_moves_at_once_and_is_saved() {
         let mut state = state();
-        let set = |tray_icon| Effect::Ask(Request::SetSettings(Settings { tray_icon }));
+        let set =
+            |tray_icon| Effect::Ask(Request::SetSettings(Settings { tray_icon, ..Settings::default() }));
         assert_eq!(state.toggle_panel_icon(), [set(true), Effect::LookForPanel]);
         assert!(state.view().panel_icon && state.stays());
         assert_eq!(state.has_no_panel(), [set(false)]);
         assert!(state.view().trouble.message.starts_with("This desktop shows no icons"));
         assert_eq!(state.has_no_panel(), []);
-        state.hear(Event::Settings(Settings { tray_icon: true }));
-        state.hear(Event::Settings(Settings { tray_icon: false }));
+        state.hear(Event::Settings(Settings { tray_icon: true, ..Settings::default() }));
+        state.hear(Event::Settings(Settings::default()));
         assert!(!state.view().panel_icon);
     }
 
@@ -751,5 +882,55 @@ mod tests {
         state.hear(Event::Looked(Box::new(overview)));
         let view = state.view();
         assert_eq!((view.left_running.len(), view.others.len(), view.stop_all.as_str()), (0, 1, ""));
+    }
+
+    #[test]
+    fn nothing_dangerous_happens_without_a_yes() {
+        let quit = |how| Task::QuitApp { name: "Chrome".into(), how };
+        let mut state = state();
+        assert_eq!(state.quit_app("Chrome", true), []);
+        assert!(state.view().question.dangerous);
+        assert_eq!(state.escape(), []);
+        assert_eq!(state.view().question, ui::Question::default());
+        assert_eq!(state.answer(true), [], "there is no question any more");
+
+        state.quit_app("Chrome", false);
+        assert_eq!(state.answer(true), ask(quit(Stop::Gently)));
+        let offer = Some(Offer::Instead("Force quit".into(), quit(Stop::Now)));
+        let failed = Outcome::Failed { message: "Still open".into(), last_lines: Vec::new(), offer };
+        state.hear(Event::Ended(quit(Stop::Gently), failed));
+        assert_eq!(state.take_offer(), [], "force is asked about, too");
+        assert_eq!(state.answer(true), ask(quit(Stop::Now)));
+
+        assert_eq!(state.act_on_project("ledgerly", Action::ForceStop), []);
+        assert_eq!(state.answer(true), ask(Task::Stop { id: id("ledgerly"), how: Stop::Now }));
+        assert_eq!(state.act_on_port("5432", Action::Stop), []);
+        assert_eq!(state.answer(true), [Effect::Copy("sudo systemctl stop postgresql".into())]);
+        assert_eq!(
+            state.act_on_port("3001", Action::Stop),
+            ask(Task::ClosePort { port: port(3001), sure: false })
+        );
+    }
+
+    #[test]
+    fn asks_before_a_part_of_the_system_no_longer_starts() {
+        let program = |id: &str, is_on, from_system| StartupProgram {
+            id: id.into(),
+            name: id.into(),
+            about: String::new(),
+            is_on,
+            from_system,
+        };
+        let switch = |id: &str, is_on| ask(Task::SwitchStartup { id: id.into(), is_on });
+        let mut state = state();
+        assert_eq!(state.go_to(Page::Laptop), [Effect::Ask(Request::ListStartup)]);
+        let programs =
+            vec![program("own", true, false), program("applet", true, true), program("off", false, true)];
+        state.hear(Event::Startup(programs));
+        assert_eq!(state.switch_startup("own"), switch("own", false));
+        assert!(state.view().startup[0].busy);
+        assert_eq!(state.switch_startup("off"), switch("off", true));
+        assert_eq!(state.switch_startup("applet"), []);
+        assert_eq!(state.answer(true), switch("applet", false));
     }
 }

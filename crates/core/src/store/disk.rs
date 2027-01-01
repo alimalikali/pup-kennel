@@ -42,7 +42,7 @@ pub(super) fn lock(file: &Path, wait: Duration) -> Result<File, StoreError> {
 }
 
 /// Replace the file in one step, so that nobody ever sees half of it.
-pub(super) fn replace(file: &Path, text: &str) -> Result<(), StoreError> {
+pub(crate) fn replace(file: &Path, text: &str) -> Result<(), StoreError> {
     let file = behind_links(file);
     let fresh = beside(&file, ".new");
     write_new(&fresh, text).and_then(|()| fs::rename(&fresh, &file)).map_err(|source| {

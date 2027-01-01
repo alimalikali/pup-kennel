@@ -6,7 +6,7 @@ use super::{
     strays::Strays,
     sums::Sums,
 };
-use crate::{AppGroup, GroupKind, ProjectId, Stray};
+use crate::{AppGroup, GroupKind, ProcessKey, ProjectId, Stray};
 
 /// An app without a name that people know must hold this much to be listed. Otherwise dozens of small
 /// helpers would hide what matters.
@@ -23,6 +23,39 @@ pub enum Owner {
     App(usize),
     /// Linux and the rest.
     System,
+}
+
+/// The processes of one app.
+pub struct AppProcesses {
+    /// The topmost ones. An app that is asked to quit passes that on to its helpers itself.
+    pub tops: Vec<ProcessKey>,
+    /// All of them.
+    pub all: Vec<ProcessKey>,
+}
+
+/// The processes of the app that [`groups`] lists by this name.
+pub fn app_processes(look: &Look<'_>, owners: &[Owner], name: &str) -> Option<AppProcesses> {
+    let apps = app_sums(look, owners, &mut Sums::default());
+    let app = named(look, &apps, &mut Sums::default())
+        .into_iter()
+        .find(|app| app.name == name && (app.is_known || app.sums.memory() >= NOTABLE))?;
+    let key = |place: usize| look.at(place).key;
+    let is_part = |owner: &Owner| matches!(owner, Owner::App(top) if app.tops.contains(top));
+    let all = owners.iter().enumerate().filter(|(_, owner)| is_part(owner)).map(|(place, _)| key(place));
+    Some(AppProcesses { all: all.collect(), tops: app.tops.iter().map(|&top| key(top)).collect() })
+}
+
+/// What each app uses, by the place of its topmost process. Adds what belongs to no app to `system`.
+fn app_sums(look: &Look<'_>, owners: &[Owner], system: &mut Sums) -> Vec<Sums> {
+    let mut apps = vec![Sums::default(); owners.len()];
+    for (place, owner) in owners.iter().enumerate() {
+        match *owner {
+            Owner::App(top) => apps[top].add(look.at(place)),
+            Owner::System => system.add(look.at(place)),
+            Owner::Project(_) | Owner::Stray(_) => {}
+        }
+    }
+    apps
 }
 
 /// Find the group of every process.
@@ -62,14 +95,7 @@ fn app_of(place: usize, role: Role, (above, role_above): (Owner, Role)) -> Owner
 /// Everything that uses memory, biggest first, and `Linux and the rest` at the end.
 pub fn groups(look: &Look<'_>, strays: &Strays, owners: &[Owner]) -> Vec<AppGroup> {
     let mut system = Sums::default();
-    let mut apps = vec![Sums::default(); owners.len()];
-    for (place, owner) in owners.iter().enumerate() {
-        match *owner {
-            Owner::App(top) => apps[top].add(look.at(place)),
-            Owner::System => system.add(look.at(place)),
-            Owner::Project(_) | Owner::Stray(_) => {}
-        }
-    }
+    let apps = app_sums(look, owners, &mut system);
     let mut groups: Vec<AppGroup> = projects(look).collect();
     groups.extend(strays.list.iter().map(|stray| AppGroup {
         kind: GroupKind::Stray(stray.key),
@@ -121,6 +147,8 @@ struct App {
     name: String,
     is_known: bool,
     sums: Sums,
+    /// The places of its topmost processes.
+    tops: Vec<usize>,
 }
 
 /// Give every app a name, and put apps with the same name together.
@@ -128,32 +156,38 @@ struct App {
 /// The name of a program that nobody knows costs a read. So the small ones go to `rest` without one.
 fn named(look: &Look<'_>, apps: &[Sums], rest: &mut Sums) -> Vec<App> {
     let mut list: Vec<App> = Vec::new();
-    let mut unknown: Vec<(usize, Sums)> = Vec::new();
-    let mut add =
-        |name: String, is_known: bool, sums: Sums| match list.iter_mut().find(|app| app.name == name) {
-            Some(app) => {
-                app.sums.merge(sums);
-                app.is_known |= is_known;
-            }
-            None => list.push(App { name, is_known, sums }),
-        };
+    let mut unknown: Vec<(Vec<usize>, Sums)> = Vec::new();
+    let mut add = |name: String, is_known: bool, sums: Sums, tops: Vec<usize>| match list
+        .iter_mut()
+        .find(|app| app.name == name)
+    {
+        Some(app) => {
+            app.sums.merge(sums);
+            app.is_known |= is_known;
+            app.tops.extend(tops);
+        }
+        None => list.push(App { name, is_known, sums, tops }),
+    };
     for (top, sums) in apps.iter().enumerate().filter(|(_, sums)| sums.count > 0) {
         let name = &look.at(top).name;
         if let Some(name) = known_name(look, top) {
-            add(name.to_owned(), true, *sums);
+            add(name.to_owned(), true, *sums, vec![top]);
         } else if matches!(known(name), Some(Known::Runtime | Known::Shell)) {
-            add(app_name(look, top), false, *sums);
-        } else if let Some((_, all)) = unknown.iter_mut().find(|(other, _)| look.at(*other).name == *name) {
+            add(app_name(look, top), false, *sums, vec![top]);
+        } else if let Some((tops, all)) = unknown
+            .iter_mut()
+            .find(|(tops, _)| tops.first().is_some_and(|&other| look.at(other).name == *name))
+        {
             all.merge(*sums);
+            tops.push(top);
         } else {
-            unknown.push((top, *sums));
+            unknown.push((vec![top], *sums));
         }
     }
-    for (top, sums) in unknown {
-        if sums.memory() >= NOTABLE {
-            add(app_name(look, top), false, sums);
-        } else {
-            rest.merge(sums);
+    for (tops, sums) in unknown {
+        match tops.first() {
+            Some(&top) if sums.memory() >= NOTABLE => add(app_name(look, top), false, sums, tops),
+            _ => rest.merge(sums),
         }
     }
     list

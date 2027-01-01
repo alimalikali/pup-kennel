@@ -153,7 +153,12 @@ fn doing(task: &Task) -> Option<&'static str> {
         Task::Restart(_) => Some("Restarting…"),
         Task::Sleep(_) => Some("Falling asleep…"),
         Task::Wake(_) => Some("Waking…"),
-        Task::StopStrays(_) | Task::Add(_) | Task::Update(..) | Task::Remove(_) => None,
+        Task::StopStrays(_)
+        | Task::QuitApp { .. }
+        | Task::SwitchStartup { .. }
+        | Task::Add(_)
+        | Task::Update(..)
+        | Task::Remove(_) => None,
     }
 }
 

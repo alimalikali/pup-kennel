@@ -3,6 +3,7 @@
 mod close_port;
 mod kennel;
 mod monitor;
+mod quit_app;
 mod watcher;
 
 use std::{fs, num::NonZeroU16, path::Path, sync::Arc, time::Duration};
