@@ -49,6 +49,10 @@ export component ScrollPage inherits Rectangle {
     // Something else lies over it and has the focus.
     in property <bool> is-covered;
 
+    public function scroll-to-start() {
+        area.content-y = 0px;
+    }
+
     public function scroll-to-end() {
         area.content-y = min(0px, area.height - area.content-height);
     }

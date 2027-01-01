@@ -1,8 +1,8 @@
-import { Entry, MemoryPart, PortItem, Reading, Share } from "data.slint";
-import { FocusRing } from "parts.slint";
-import { Reveal, Theme } from "theme.slint";
+import { Chart, MemoryPart, Reading, Share, Tone } from "data.slint";
+import { Hairline } from "parts.slint";
+import { Theme } from "theme.slint";
 
-// The numbers about the laptop. They wrap when the window is narrow.
+// The numbers that have no line. They wrap when the window is narrow.
 export component Readings inherits FlexboxLayout {
     in property <[Reading]> readings;
 
@@ -22,28 +22,112 @@ export component Readings inherits FlexboxLayout {
         }
         Text {
             text: reading.value;
-            color: Theme.chalk;
+            color: reading.tone == Tone.warning ? Theme.coral : Theme.chalk;
             font-size: 15.5px;
             font-weight: 500;
             vertical-alignment: center;
             accessible-role: none;
         }
-        if reading.line != "": Rectangle {
-            width: 72px;
-            Path {
-                x: 8px;
-                y: 2px;
-                width: 64px;
-                height: 18px;
-                viewbox-width: 64;
-                viewbox-height: 18;
-                commands: reading.line;
-                stroke: Theme.mist;
-                stroke-width: 1.6px;
-                stroke-line-join: round;
-                stroke-line-cap: round;
-            }
+    }
+}
+
+// One instrument: a number, and its last minute below.
+component Instrument inherits Rectangle {
+    in property <Chart> chart;
+    property <color> trace: root.chart.tone == Tone.warning ? Theme.coral : Theme.trace;
+
+    accessible-role: text;
+    accessible-label: root.chart.name + " " + root.chart.value + ", " + root.chart.detail;
+
+    Text {
+        x: 16px;
+        y: 12px;
+        text: root.chart.name;
+        color: Theme.mist;
+        font-size: 15px;
+        accessible-role: none;
+    }
+
+    Text {
+        x: 16px;
+        y: 31px;
+        width: parent.width - 32px;
+        text: root.chart.value;
+        color: root.chart.tone == Tone.warning ? Theme.coral : Theme.chalk;
+        font-size: 25px;
+        font-weight: 500;
+        horizontal-alignment: left;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    Text {
+        x: 16px;
+        y: 63px;
+        width: parent.width - 32px;
+        text: root.chart.detail;
+        color: Theme.mist;
+        font-size: 14px;
+        horizontal-alignment: left;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    // Ends one pixel before the edge, so that the border stays whole.
+    plot := Rectangle {
+        x: 2px;
+        y: 90px;
+        width: parent.width - 4px;
+        height: parent.height - self.y - 2px;
+        if root.chart.area != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 300;
+            viewbox-height: 60;
+            fit: fill;
+            commands: root.chart.area;
+            fill: root.trace.with-alpha(16%);
         }
+        if root.chart.line != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 300;
+            viewbox-height: 60;
+            fit: fill;
+            commands: root.chart.line;
+            stroke: root.trace;
+            stroke-width: 1.6px;
+            stroke-line-join: round;
+        }
+    }
+}
+
+// All instruments on one board.
+export component Board inherits Rectangle {
+    in property <[Chart]> charts;
+    in property <int> columns: 4;
+    in property <length> cell-height: 150px;
+
+    property <length> cell: root.width / root.columns;
+
+    height: Math.ceil(root.charts.length / root.columns) * root.cell-height;
+    border-radius: 11px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.raised;
+
+    for chart[index] in root.charts: Rectangle {
+        x: Math.mod(index, root.columns) * root.cell;
+        y: Math.floor(index / root.columns) * root.cell-height;
+        width: root.cell;
+        height: root.cell-height;
+        Instrument { chart: chart; }
+        if Math.mod(index, root.columns) != 0: Rectangle {
+            x: 0;
+            width: round(1px / 1phx) * 1phx;
+            background: Theme.line;
+        }
+        if index >= root.columns: Hairline { y: 0; }
     }
 }
 
@@ -98,102 +182,5 @@ export component MemoryBar inherits Rectangle {
             horizontal-alignment: left;
             overflow: elide;
         }
-    }
-}
-
-// A port and who holds it. Pressing it puts the port into the search box.
-component PortCell inherits Rectangle {
-    in property <PortItem> item;
-    callback pressed;
-
-    border-radius: 6px;
-    background: touch.has-hover ? Theme.board : Theme.board.with-alpha(0);
-    animate background { duration: Theme.quick; }
-
-    accessible-role: button;
-    accessible-label: "Port " + root.item.port + ", " + root.item.holder;
-    accessible-description: root.item.note;
-    accessible-action-default => { root.pressed(); }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.pressed(); }
-    }
-
-    scope := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
-                root.pressed();
-                return accept;
-            }
-            return reject;
-        }
-        changed has-focus => {
-            if (self.has-focus) {
-                Reveal.show(root.absolute-position.y, root.height);
-            }
-        }
-    }
-
-    HorizontalLayout {
-        padding-left: 10px;
-        // So little that "A system program" that is open to the network fits at the window's own width. Most lines
-        // end long before.
-        padding-right: 4px;
-        Text {
-            width: 53px;
-            text: root.item.port;
-            color: Theme.chalk;
-            font-family: Theme.tag-font;
-            font-size: 17px;
-            font-weight: 600;
-            vertical-alignment: center;
-            accessible-role: none;
-        }
-        Text {
-            text: root.item.holder;
-            color: Theme.mist;
-            font-size: 15px;
-            horizontal-alignment: left;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 0;
-            accessible-role: none;
-        }
-        Rectangle { width: 10px; }
-        Text {
-            text: root.item.note;
-            color: #8299a9;
-            font-size: 13px;
-            horizontal-alignment: left;
-            vertical-alignment: center;
-            min-width: self.preferred-width;
-            horizontal-stretch: 1;
-            accessible-role: none;
-        }
-    }
-
-    if scope.has-focus: FocusRing { radius: 4px; }
-}
-
-export component Ports inherits Rectangle {
-    in property <[PortItem]> ports;
-    in property <int> columns: 3;
-    callback pressed(port: string);
-
-    property <length> gap: 10px;
-    // The cells reach into the margin, so that the numbers line up with everything above them.
-    property <length> cell: (root.width + 20px - (columns - 1) * gap) / columns;
-
-    height: Math.ceil(root.ports.length / root.columns) * 32px;
-
-    for item[index] in root.ports: PortCell {
-        x: -10px + Math.mod(index, root.columns) * (root.cell + root.gap);
-        y: Math.floor(index / root.columns) * 32px;
-        width: root.cell;
-        height: 32px;
-        item: item;
-        pressed => { root.pressed(item.port); }
     }
 }

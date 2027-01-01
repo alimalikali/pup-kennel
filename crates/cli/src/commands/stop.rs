@@ -1,8 +1,8 @@
 //! Stopping projects and closing ports.
 
 use kennel_core::{
-    Port,
-    engine::{CloseError, Kennel},
+    GroupKind, Port,
+    engine::{CloseError, Kennel, QuitError},
     traits::Stop,
     words::one_line,
 };
@@ -55,6 +55,29 @@ pub fn leftovers(parts: &Parts, page: &mut Page) -> Result<(), Failure> {
         page.line("Nothing was left running.");
     }
     Failure::all(problems)
+}
+
+/// `kennel quit <app>`.
+pub fn quit(parts: &Parts, typed: &str, now: bool, page: &mut Page) -> Result<(), Failure> {
+    let groups = look(parts, Need::WhatRuns)?.groups;
+    let mut apps = groups.iter().filter(|group| group.kind == GroupKind::App);
+    let app = apps.find(|app| app.name.to_lowercase() == typed.trim().to_lowercase());
+    let app = app.ok_or_else(|| {
+        Failure::new(Exit::NotThere, format!("There is no open app called \"{}\"", one_line(typed)))
+            .with_next("To see what is open, run: kennel status")
+    })?;
+    let name = one_line(&app.name);
+    let _line = Waiting::until(&format!("{name} to quit"));
+    match parts.kennel()?.quit_app(&app.name, if now { Stop::Now } else { Stop::Gently }) {
+        Ok(()) => page.line(format!("{name} has quit")),
+        Err(problem @ QuitError::StillOpen(_)) => {
+            return Err(Failure::from(problem).with_next(format!(
+                "To end it and lose what is not saved, run: kennel quit \"{name}\" --now"
+            )));
+        }
+        Err(problem) => return Err(problem.into()),
+    }
+    Ok(())
 }
 
 fn end(kennel: &Kennel, typed: &str, how: Stop) -> Result<String, Failure> {

@@ -18,7 +18,10 @@ use super::{
 };
 use crate::{
     messages::{Event, Request},
-    ui::{AppWindow, Entry, FormView, Found, MemoryPart, Opened, PortItem, Reading, Theme, Trouble},
+    ui::{
+        AppItem, AppWindow, Chart, Entry, FormView, Found, MemoryPart, Opened, PortItem, Question, Reading,
+        StartupItem, Theme, Trouble,
+    },
 };
 
 /// Something people do in the window, as a change of what it knows.
@@ -48,11 +51,15 @@ pub struct Screen {
 }
 
 struct Lists {
+    charts: List<Chart>,
     readings: List<Reading>,
     projects: List<Entry>,
+    awake: List<Entry>,
     left_running: List<Entry>,
     others: List<Entry>,
     ports: List<PortItem>,
+    apps: List<AppItem>,
+    startup: List<StartupItem>,
     memory: List<MemoryPart>,
     answers: List<Found>,
     form_commands: List<SharedString>,
@@ -64,18 +71,26 @@ impl Screen {
     pub fn new(home: PathBuf) -> Result<Rc<Self>, PlatformError> {
         let app = AppWindow::new()?;
         let lists = Lists {
+            charts: List::new(),
             readings: List::new(),
             projects: List::new(),
+            awake: List::new(),
             left_running: List::new(),
             others: List::new(),
             ports: List::new(),
+            apps: List::new(),
+            startup: List::new(),
             memory: List::new(),
             answers: List::new(),
             form_commands: List::new(),
             sleep_choices: List::new(),
         };
         app.set_readings(lists.readings.model());
+        app.set_charts(lists.charts.model());
         app.set_projects(lists.projects.model());
+        app.set_awake(lists.awake.model());
+        app.set_apps(lists.apps.model());
+        app.set_startup(lists.startup.model());
         app.set_left_running(lists.left_running.model());
         app.set_others(lists.others.model());
         app.set_ports(lists.ports.model());
@@ -165,13 +180,18 @@ impl Screen {
         let View {
             headline,
             mood,
+            charts,
             readings,
             projects,
+            awake,
             opened,
             left_running,
             stop_all,
             others,
             ports,
+            apps,
+            startup,
+            question,
             memory,
             typed,
             answers,
@@ -185,6 +205,19 @@ impl Screen {
         } = view;
         self.app.set_headline(headline.into());
         self.app.set_mood(mood);
+        self.app.set_page(view.page);
+        self.app.set_port_filter(view.port_filter);
+        let [all, own, exposed] = view.port_counts.map(|count| i32::try_from(count).unwrap_or(i32::MAX));
+        self.app.set_all_ports(all);
+        self.app.set_own_ports(own);
+        self.app.set_exposed_ports(exposed);
+        self.app.set_by_processor(view.by_processor);
+        self.app.set_warnings(view.warnings);
+        self.draw_question(question);
+        self.lists.charts.show(charts, |chart| chart.name.clone());
+        self.lists.awake.show(awake, |entry| entry.key.clone());
+        self.lists.apps.show(apps, |item| item.key.clone());
+        self.lists.startup.show(startup, |item| item.id.clone());
         self.app.set_panel_icon(view.panel_icon);
         self.app.set_about(view.about);
         self.draw_panel(view.panel_icon);
@@ -232,6 +265,13 @@ impl Screen {
             self.find_code_font();
         }
         self.app.set_trouble(trouble);
+    }
+
+    fn draw_question(&self, question: Question) {
+        if !question.command.is_empty() {
+            self.find_code_font();
+        }
+        self.app.set_question(question);
     }
 
     /// Look for the font for code once it is needed, because it takes a moment.
@@ -311,7 +351,15 @@ impl Screen {
         app.on_stop_all_left_running(on!(self, || State::stop_all_left_running));
         app.on_toggle_panel_icon(on!(self, || State::toggle_panel_icon));
 
-        app.on_pick_port(on!(self, |port| |state| state.look_for(&port)));
+        app.on_go_to(on!(self, |page| |state| state.go_to(page)));
+        app.on_act_on_port(on!(self, |port, action| |state| state.act_on_port(&port, action)));
+        app.on_filter_ports(on!(self, |filter| |state| state.filter_ports(filter)));
+        app.on_quit_app(on!(self, |name, is_forced| |state| state.quit_app(&name, is_forced)));
+        app.on_sort_apps(on!(self, |by_processor| |state| state.sort_apps(by_processor)));
+        app.on_switch_startup(on!(self, |id| |state| state.switch_startup(&id)));
+        app.on_toggle_warnings(on!(self, || State::toggle_warnings));
+        app.on_answer_question(on!(self, |is_yes| |state| state.answer(is_yes)));
+
         app.on_look_for(on!(self, |text| |state| state.look_for(&text)));
         app.on_step_answer(on!(self, |by| |state| state.step_answer(by)));
         app.on_select_answer(on!(self, |index| |state| state.select_answer(place(index))));

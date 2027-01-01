@@ -17,7 +17,7 @@ use slint::{
 };
 
 use super::{screen::Screen, state::State};
-use crate::ui::AppWindow;
+use crate::ui::{AppWindow, Page};
 
 /// What a panel and the title bar take from the height of a screen, with a little air.
 const PANEL_AND_TITLE: f32 = 88.0;
@@ -29,12 +29,14 @@ const BESIDE: f32 = 32.0;
 const SOON: Duration = Duration::from_millis(250);
 
 /// A key that does the same wherever the keyboard focus is, also when nothing has it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Shortcut {
     /// Put the cursor into the search box.
     Search,
     /// Close what is open.
     Escape,
+    /// Go to a page.
+    Page(Page),
 }
 
 /// Show the window for the first time, no larger than its screen has room for.
@@ -89,6 +91,7 @@ pub fn connect(screen: &Rc<Screen>) {
                         return EventResult::PreventDefault;
                     }
                     Some(Shortcut::Escape) => screen.did(State::escape),
+                    Some(Shortcut::Page(page)) => screen.did(|state| state.go_to(page)),
                     None => {}
                 }
             }
@@ -105,6 +108,19 @@ pub fn connect(screen: &Rc<Screen>) {
 fn shortcut(key: &Key, place: PhysicalKey, modifiers: ModifiersState) -> Option<Shortcut> {
     if modifiers.is_empty() {
         return (*key == Key::Named(NamedKey::Escape)).then_some(Shortcut::Escape);
+    }
+    if modifiers == ModifiersState::CONTROL {
+        let page = match place {
+            PhysicalKey::Code(KeyCode::Digit1) => Some(Page::Overview),
+            PhysicalKey::Code(KeyCode::Digit2) => Some(Page::Projects),
+            PhysicalKey::Code(KeyCode::Digit3) => Some(Page::Ports),
+            PhysicalKey::Code(KeyCode::Digit4) => Some(Page::Apps),
+            PhysicalKey::Code(KeyCode::Digit5) => Some(Page::Laptop),
+            _ => None,
+        };
+        if page.is_some() {
+            return page.map(Shortcut::Page);
+        }
     }
     let is_k = match key {
         // Urdu and other scripts have another letter on this key, so there its place counts.

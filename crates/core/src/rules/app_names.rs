@@ -76,7 +76,14 @@ pub fn app_name(look: &Look<'_>, top: usize) -> String {
 }
 
 fn name_from_files(look: &Look<'_>, place: usize, details: &ProcessDetails) -> String {
-    let program = program(&look.at(place).name, details);
+    let mut program = program(&look.at(place).name, details);
+    // Some programs are files named after their version: `~/.local/share/claude/versions/2.1.358`.
+    if !program.contains(char::is_alphabetic)
+        && let Some(folder) = details.exe.as_deref().and_then(Path::parent)
+        && let Some(name) = telling_name(folder, look.facts.home)
+    {
+        program = name;
+    }
     let lower_program = lower(program);
     let short = bare(&lower_program);
     let known_service = || names::service(short).or_else(|| names::service(&lower_program));
@@ -91,6 +98,14 @@ fn name_from_files(look: &Look<'_>, place: usize, details: &ProcessDetails) -> S
     }
     if !runs_scripts {
         return capital(bare(program));
+    }
+    // A script that gave itself a name, such as `mintUpdate`.
+    if let [name] = &details.args[..]
+        && !name.contains(['/', ' '])
+        && known(&lower(name)).is_none()
+        && bare(&lower(name)) != short
+    {
+        return capital(name);
     }
     let home = &look.facts.home;
     let script = script(&details.args).map(|script| {

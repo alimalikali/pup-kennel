@@ -12,6 +12,7 @@ beginning of either when only one project fits. Only `kennel remove` wants the w
 | `kennel leftovers` | Dev servers that were left running. `--stop` stops them all |
 | `kennel start <project>` | Start it and wait until it listens. Ctrl+C ends only the wait. `--no-wait` returns at once. `--take-port` stops whoever holds its port first |
 | `kennel stop <project or port>` | Stop a project, or close a port: `kennel stop 3000`. A number is always a port. Takes several at once. `--now` forces it. `--yes` also stops a program that is not a dev server |
+| `kennel quit <app>` | Quit an app that `kennel status` lists, such as a browser. It can still ask about unsaved work, and is never forced. `--now` ends it at once, and unsaved work is lost |
 | `kennel restart <project>` | Stop it if it runs, and start it again |
 | `kennel sleep <project>` | Put it to sleep. It wakes when somebody opens its page |
 | `kennel wake <project>` | Wake it. `--all` wakes every project |

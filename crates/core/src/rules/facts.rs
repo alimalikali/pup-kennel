@@ -5,7 +5,7 @@ use std::{
 };
 
 use super::{
-    groups::{groups, owners},
+    groups::{self, AppProcesses, groups, owners},
     headline::first_sentence,
     holders::port_rows,
     look::Look,
@@ -43,6 +43,13 @@ pub struct Facts<'a> {
 
 /// A dev server must run at least this long before it can count as left running.
 pub const LEFT_RUNNING_AFTER: Duration = Duration::from_secs(120);
+
+/// The processes of the app that the picture lists by this name.
+pub fn app_processes(facts: &Facts<'_>, name: &str) -> Option<AppProcesses> {
+    let look = Look::new(facts);
+    let owners = owners(&look, &Strays::find(&look));
+    groups::app_processes(&look, &owners, name)
+}
 
 /// Put the facts together into one picture.
 pub fn assemble(facts: &Facts<'_>) -> Overview {

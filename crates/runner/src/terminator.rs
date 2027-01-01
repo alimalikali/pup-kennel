@@ -48,10 +48,14 @@ impl Terminator for PidfdTerminator {
         wait(&mut left, FORCED)?;
         left.first().map_or(Ok(()), |target| Err(TerminateError::Survived(target.pid)))
     }
+
+    fn ask(&self, targets: &[ProcessKey], patience: Duration) -> Result<bool, TerminateError> {
+        ask(targets, patience)
+    }
 }
 
-/// Ask processes to end, and give them this much time. Forces nobody.
-pub fn ask(targets: &[ProcessKey], patience: Duration) -> Result<(), TerminateError> {
+/// Ask processes to end, and give them this much time. Forces nobody. Returns whether all have ended.
+pub fn ask(targets: &[ProcessKey], patience: Duration) -> Result<bool, TerminateError> {
     let family = family();
     let mut left = Vec::with_capacity(targets.len());
     for key in targets {
@@ -60,7 +64,8 @@ pub fn ask(targets: &[ProcessKey], patience: Duration) -> Result<(), TerminateEr
     for target in &left {
         target.send(Signal::TERM)?;
     }
-    wait(&mut left, patience)
+    wait(&mut left, patience)?;
+    Ok(left.is_empty())
 }
 
 /// A process that is still there and may be ended.

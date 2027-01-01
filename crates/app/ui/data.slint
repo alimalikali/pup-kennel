@@ -107,18 +107,78 @@ export struct Trouble {
 export struct Reading {
     name: string,
     value: string,
-    // The last minute as SVG path commands in a box of 64 x 18. Empty when there is no line.
-    line: string,
+    tone: Tone,
 }
+
+// A number with its last minute.
+export struct Chart {
+    name: string,
+    value: string,
+    detail: string,
+    tone: Tone,
+    // SVG path commands in a box of 300 x 60. Empty until there is a line.
+    line: string,
+    area: string,
+}
+
+// The pages of the window.
+export enum Page { overview, projects, ports, apps, laptop }
+
+// Which ports are listed.
+export enum PortFilter { all, mine, exposed }
 
 export struct PortItem {
     port: string,
     holder: string,
-    note: string,
+    // What kind of program holds it.
+    kind: string,
+    metal: Metal,
+    // Other devices in the network can reach it.
+    is-exposed: bool,
+    can-open: bool,
+    can-close: bool,
+    // Kennel can only tell how to close it.
+    needs-password: bool,
+    busy: bool,
 }
 
 // What a part of the memory belongs to.
 export enum Share { app, projects, system, free }
+
+// An app that is open, or a project or a dev server between them.
+export struct AppItem {
+    key: string,
+    name: string,
+    initial: string,
+    detail: string,
+    memory: string,
+    processor: string,
+    // From 0 to 1, of the whole laptop.
+    memory-share: float,
+    processor-share: float,
+    kind: Share,
+    can-quit: bool,
+    busy: bool,
+}
+
+// A program that starts at login.
+export struct StartupItem {
+    id: string,
+    name: string,
+    about: string,
+    is-on: bool,
+    busy: bool,
+}
+
+// What is asked before something that can do harm. Without a title there is no question.
+export struct Question {
+    title: string,
+    text: string,
+    // To be run in a terminal.
+    command: string,
+    yes: string,
+    dangerous: bool,
+}
 
 export struct MemoryPart {
     name: string,

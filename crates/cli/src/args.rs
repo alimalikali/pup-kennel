@@ -55,6 +55,14 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Quit an app, such as a browser. It can still ask about unsaved work
+    Quit {
+        /// Its name, as in `kennel status`
+        app: String,
+        /// End it at once. Unsaved work is lost
+        #[arg(long)]
+        now: bool,
+    },
     /// Stop a project if it runs, and start it again
     Restart {
         /// Its name, its id, or the beginning of either

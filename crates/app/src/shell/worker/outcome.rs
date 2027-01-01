@@ -10,7 +10,8 @@ use std::{
 
 use kennel_core::{
     HolderKind, Port, ProjectId, Stray,
-    engine::{CloseError, Kennel, Ready, StartError, StartOptions, StopError},
+    engine::{CloseError, Kennel, QuitError, Ready, StartError, StartOptions, StopError},
+    traits::Stop,
 };
 
 use crate::messages::{Offer, Outcome, Task};
@@ -39,6 +40,17 @@ pub fn of(kennel: &Kennel, strays: &[Stray], task: &Task) -> Option<Outcome> {
             Err(problem) => not_closed(&problem, *sure),
         },
         Task::StopStrays(keys) => stop_all(kennel, strays.iter().filter(|stray| keys.contains(&stray.key))),
+        Task::QuitApp { name, how } => match kennel.quit_app(name, *how) {
+            // It was closed meanwhile. That is what they wanted.
+            Ok(()) | Err(QuitError::NotOpen(_)) => Outcome::Done(Some(format!("{name} has quit"))),
+            Err(problem @ QuitError::StillOpen(_)) => {
+                let force = Task::QuitApp { name: name.clone(), how: Stop::Now };
+                failed(&problem, Some(Offer::Instead("Force quit".to_owned(), force)))
+            }
+            Err(problem) => failed(&problem, None),
+        },
+        // The desktop does this one, not Kennel.
+        Task::SwitchStartup { .. } => Outcome::Done(None),
         Task::Add(draft) => quietly(kennel.add(draft.clone())),
         Task::Update(id, draft) => quietly(kennel.update(id, draft.clone())),
         Task::Remove(id) => quietly(kennel.remove(id)),
@@ -46,7 +58,7 @@ pub fn of(kennel: &Kennel, strays: &[Stray], task: &Task) -> Option<Outcome> {
 }
 
 /// The window shows enough when it worked.
-fn quietly<T>(result: Result<T, impl Display>) -> Outcome {
+pub fn quietly<T>(result: Result<T, impl Display>) -> Outcome {
     result.map_or_else(|problem| failed(&problem, None), |_| Outcome::Done(None))
 }
 

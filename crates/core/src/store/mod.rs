@@ -1,6 +1,6 @@
 //! Saved projects in one small text file that people may also edit by hand.
 
-mod disk;
+pub(crate) mod disk;
 mod draft;
 mod format;
 #[cfg(test)]
@@ -38,11 +38,19 @@ pub struct Saved {
 }
 
 /// Choices made in the window.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     /// Keep an icon in the panel when the window is closed.
     pub tray_icon: bool,
+    /// Tell about heat, full memory, a full disk and a low battery while nobody looks at the window.
+    pub warnings: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { tray_icon: false, warnings: true }
+    }
 }
 
 /// The saved projects could not be read or changed.

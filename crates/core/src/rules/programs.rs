@@ -173,7 +173,7 @@ pub fn title(args: &[String]) -> Option<&str> {
 
 /// What a runtime runs: `manage.py` for `python3 -u manage.py runserver`, `uvicorn` for `python3 -m uvicorn`.
 pub fn script(args: &[String]) -> Option<&str> {
-    let mut rest = args.iter().skip(1).map(String::as_str);
+    let mut rest = args.iter().skip(1).map(String::as_str).peekable();
     while let Some(arg) = rest.next() {
         match arg {
             "-m" | "-jar" => return rest.next(),
@@ -187,7 +187,6 @@ pub fn script(args: &[String]) -> Option<&str> {
             | "--conditions"
             | "-W"
             | "-X"
-            | "-I"
             | "-d"
             | "-S"
             | "-t"
@@ -195,6 +194,10 @@ pub fn script(args: &[String]) -> Option<&str> {
             | "-classpath"
             | "--class-path" => {
                 rest.next();
+            }
+            // A folder for Ruby and Perl, and for Python a word of its own.
+            "-I" => {
+                rest.next_if(|next| !next.starts_with('-'));
             }
             _ if arg.starts_with('-') => {}
             _ => return Some(arg),

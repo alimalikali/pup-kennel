@@ -6,10 +6,12 @@ mod looker;
 mod outcome;
 #[cfg(test)]
 mod tests;
+mod warner;
 
 use std::{
     collections::VecDeque,
     convert::Infallible,
+    env,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -20,7 +22,9 @@ use std::{
 };
 
 use kennel_core::{
-    Stray, detect,
+    Stray,
+    autostart::Autostart,
+    detect,
     engine::{Kennel, Monitor},
     traits::Stop,
 };
@@ -59,7 +63,8 @@ pub fn spawn(
     home: PathBuf,
     emit: Emit,
 ) -> (Sender<Request>, Unfinished) {
-    start(kennel, monitor, home, emit, Box::new(RealDesktop))
+    let autostart = Autostart::resolve(&home, |name| env::var(name).ok());
+    start(kennel, monitor, home, emit, Arc::new(RealDesktop(autostart)))
 }
 
 fn start(
@@ -67,14 +72,20 @@ fn start(
     monitor: Monitor,
     home: PathBuf,
     emit: Emit,
-    desktop: Box<dyn Desktop>,
+    desktop: Arc<dyn Desktop>,
 ) -> (Sender<Request>, Unfinished) {
     let (requests, inbox) = mpsc::channel();
     let (work, unfinished) = mpsc::channel();
     let (news, for_looker) = mpsc::channel();
     let strays = Arc::default();
-    let looker =
-        Looker::new(Arc::clone(&kennel), monitor, home.clone(), Arc::clone(&strays), Arc::clone(&emit));
+    let looker = Looker::new(
+        Arc::clone(&kennel),
+        monitor,
+        home.clone(),
+        Arc::clone(&strays),
+        Arc::clone(&emit),
+        Arc::clone(&desktop),
+    );
     let worker = Arc::new(Worker {
         kennel,
         home,
@@ -99,7 +110,7 @@ fn start(
 struct Worker {
     kennel: Arc<Kennel>,
     home: PathBuf,
-    desktop: Box<dyn Desktop>,
+    desktop: Arc<dyn Desktop>,
     emit: Emit,
     news: Sender<News>,
     /// The dev servers outside Kennel at the last look.
@@ -117,6 +128,7 @@ impl Worker {
                 Request::Pace(pace) => self.tell(News::Pace(pace)),
                 Request::FollowLog(id) => self.tell(News::Follow(id)),
                 Request::SetSettings(settings) => self.tell(News::SetSettings(settings)),
+                Request::ListStartup => self.aside(Self::list_startup),
                 Request::Do(task) => self.line_up(task, work.clone()),
                 Request::Suggest(dir) => self.aside(move |worker| {
                     let suggestion = detect::suggest(&dir);
@@ -160,6 +172,10 @@ impl Worker {
         (self.emit)(event);
     }
 
+    fn list_startup(&self) {
+        (self.emit)(Event::Startup(self.desktop.startup()));
+    }
+
     fn opened(&self, result: &Result<(), LaunchError>) {
         if let Err(problem) = result {
             (self.emit)(Event::Problem(shorten(&problem.to_string(), &self.home)));
@@ -196,7 +212,14 @@ impl Worker {
         while let Some(task) = next {
             (self.emit)(Event::Began(task.clone()));
             let strays = lock(&self.strays).clone();
-            let outcome = outcome::of(&self.kennel, &strays, &task);
+            let outcome = if let Task::SwitchStartup { id, is_on } = &task {
+                let switched = self.desktop.switch_startup(id, *is_on);
+                // Also when nothing was saved, so that the switch goes back.
+                self.list_startup();
+                Some(outcome::quietly(switched))
+            } else {
+                outcome::of(&self.kennel, &strays, &task)
+            };
             // Out of the line before its end is told, so that it can be asked for again right after.
             next = self.next_after(&task);
             match outcome {

@@ -1,0 +1,226 @@
+import { Action, AppItem, PortItem, Share, StartupItem } from "data.slint";
+import { Hairline, PushButton, Switch, Tag, Weight } from "parts.slint";
+import { Theme } from "theme.slint";
+
+// The name of something in a list, and what there is to say about it.
+component TwoLines inherits VerticalLayout {
+    in property <string> name;
+    in property <string> detail;
+    in property <string> warning;
+
+    alignment: center;
+    horizontal-stretch: 1;
+    padding-right: 16px;
+
+    Text {
+        text: root.name;
+        color: Theme.chalk;
+        font-size: 17px;
+        font-weight: 500;
+        horizontal-alignment: left;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        alignment: start;
+        if root.detail != "": Text {
+            text: root.detail;
+            color: Theme.mist;
+            font-size: 15px;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+        if root.warning != "": Text {
+            text: root.warning;
+            color: Theme.brass;
+            font-size: 15px;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+    }
+}
+
+// A port, who holds it, and the way to close it.
+export component PortLine inherits Rectangle {
+    in property <PortItem> item;
+    in property <bool> narrow;
+    callback act(action: Action);
+
+    height: 55px;
+    Hairline { y: 0; }
+
+    HorizontalLayout {
+        y: 3px;
+        height: 50px;
+        VerticalLayout {
+            width: 104px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: start;
+                Tag { port: root.item.port; metal: root.item.metal; }
+            }
+        }
+        TwoLines {
+            name: root.item.holder;
+            // The warning is never cut, so in a narrow window it stands alone.
+            detail: !root.item.is-exposed ? root.item.kind : root.narrow ? "" : root.item.kind + ". ";
+            warning: !root.item.is-exposed ? ""
+                : root.narrow ? "Open to your network"
+                : "Others in your network can open it";
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                if root.item.can-open: PushButton {
+                    text: "Open";
+                    label: "Open port " + root.item.port;
+                    enabled: !root.item.busy;
+                    clicked => { root.act(Action.open); }
+                }
+                if root.item.can-close: PushButton {
+                    text: root.item.busy ? "Closing…" : root.item.needs-password ? "How to close" : "Close";
+                    label: (root.item.needs-password ? "How to close port " : "Close port ") + root.item.port;
+                    place: "port " + root.item.port;
+                    enabled: !root.item.busy;
+                    clicked => { root.act(Action.stop); }
+                }
+            }
+        }
+    }
+}
+
+// A number with a bar that says how much of the laptop it is.
+component Amount inherits VerticalLayout {
+    in property <string> text;
+    in property <float> share;
+    in property <color> ink;
+
+    alignment: center;
+    spacing: 5px;
+
+    Text {
+        text: root.text;
+        color: Theme.chalk;
+        font-size: 15.5px;
+        font-weight: 500;
+        horizontal-alignment: left;
+    }
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.board;
+        Rectangle {
+            x: 0;
+            width: max(4px, parent.width * root.share);
+            border-radius: 2px;
+            background: root.ink;
+        }
+    }
+}
+
+// An app that is open, what it uses, and the way to quit it.
+export component AppLine inherits Rectangle {
+    in property <AppItem> item;
+    in property <bool> narrow;
+    callback quit(forced: bool);
+
+    property <color> ink: root.item.kind == Share.projects ? Theme.brass : Theme.trace;
+
+    height: 57px;
+    Hairline { y: 0; }
+
+    HorizontalLayout {
+        y: 3px;
+        height: 52px;
+        VerticalLayout {
+            width: 50px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 9px;
+                    border-width: 1px;
+                    border-color: root.item.kind == Share.projects ? Theme.brass.with-alpha(45%) : Theme.rim;
+                    background: Theme.board;
+                    Text {
+                        text: root.item.initial;
+                        color: root.item.kind == Share.projects ? Theme.brass : Theme.chalk;
+                        font-size: 18px;
+                        font-weight: 600;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+        TwoLines { name: root.item.name; detail: root.item.detail; }
+        HorizontalLayout {
+            spacing: 22px;
+            padding-right: 22px;
+            Amount {
+                width: root.narrow ? 76px : 120px;
+                text: root.item.memory;
+                share: root.item.memory-share;
+                ink: root.ink;
+                accessible-role: text;
+                accessible-label: "Memory " + root.item.memory;
+            }
+            Amount {
+                width: root.narrow ? 54px : 90px;
+                text: root.item.processor;
+                share: root.item.processor-share;
+                ink: root.ink;
+                accessible-role: text;
+                accessible-label: "Processor " + root.item.processor;
+            }
+        }
+        VerticalLayout {
+            width: 166px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: end;
+                if root.item.can-quit: PushButton {
+                    text: "Force quit";
+                    label: "Force " + root.item.name + " to quit";
+                    place: "force " + root.item.key;
+                    weight: Weight.quiet;
+                    side: 12px;
+                    clicked => { root.quit(true); }
+                }
+                if root.item.can-quit: PushButton {
+                    text: "Quit";
+                    label: "Quit " + root.item.name;
+                    place: "quit " + root.item.key;
+                    enabled: !root.item.busy;
+                    clicked => { root.quit(false); }
+                }
+            }
+        }
+    }
+}
+
+// A program that starts at login.
+export component StartupLine inherits Rectangle {
+    in property <StartupItem> item;
+    callback toggled;
+
+    height: 55px;
+    Hairline { y: 0; }
+
+    HorizontalLayout {
+        y: 3px;
+        height: 50px;
+        TwoLines { name: root.item.name; detail: root.item.about; }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                text: root.item.name;
+                bare: true;
+                on: root.item.is-on;
+                place: "startup " + root.item.id;
+                toggled => { root.toggled(); }
+            }
+        }
+    }
+}

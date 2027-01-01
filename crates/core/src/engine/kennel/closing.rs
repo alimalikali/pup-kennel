@@ -137,7 +137,7 @@ impl Kennel {
 
     /// This process, everything above it, and the first process of the system. If one of them ended, this
     /// one would end with it and could not say what happened.
-    fn own_line(&self, snapshot: &Snapshot) -> Vec<u32> {
+    pub(super) fn own_line(&self, snapshot: &Snapshot) -> Vec<u32> {
         let mut line = vec![1];
         let mut next = Some(self.own_pid);
         // The list was read while processes came and went, so it may even hold a circle.

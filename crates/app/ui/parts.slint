@@ -1,5 +1,5 @@
 import { Metal } from "data.slint";
-import { Reveal, Theme } from "theme.slint";
+import { Return, Reveal, Theme } from "theme.slint";
 
 // A thin line between things. Rounded to whole pixels of the screen, so that all lines are equally thick at
 // scales like 1.25 and 1.5 too. What changes near it keeps a distance of one pixel: at such scales Slint would
@@ -39,7 +39,23 @@ export component PushButton inherits Rectangle {
     // A longer text is cut.
     in property <length> longest: 1000px;
     out property <bool> has-focus: scope.has-focus;
+    // Where the focus comes back to after what it opened is gone. Empty when that is not here.
+    in property <string> place;
     callback clicked;
+
+    function press() {
+        if (root.place != "") {
+            Return.place = scope.has-focus ? root.place : "";
+        }
+        root.clicked();
+    }
+
+    property <int> returns: Return.count;
+    changed returns => {
+        if (root.place != "" && Return.place == root.place) {
+            scope.focus();
+        }
+    }
 
     public function take-focus() {
         scope.focus();
@@ -73,7 +89,7 @@ export component PushButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
-    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    accessible-action-default => { if (root.enabled) { root.press(); } }
 
     words := Text {
         x: root.side;
@@ -91,7 +107,7 @@ export component PushButton inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.clicked(); }
+        clicked => { root.press(); }
     }
 
     scope := FocusScope {
@@ -99,7 +115,7 @@ export component PushButton inherits Rectangle {
         focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.Return || event.text == " ") {
-                root.clicked();
+                root.press();
                 return accept;
             }
             return reject;
@@ -219,7 +235,17 @@ export component Heading inherits HorizontalLayout {
 export component Switch inherits HorizontalLayout {
     in property <string> text;
     in property <bool> on;
+    // The text stands somewhere else already.
+    in property <bool> bare;
+    in property <string> place;
     callback toggled;
+
+    function press() {
+        if (root.place != "") {
+            Return.place = scope.has-focus ? root.place : "";
+        }
+        root.toggled();
+    }
 
     height: 34px;
     spacing: 11px;
@@ -249,10 +275,16 @@ export component Switch inherits HorizontalLayout {
                 accessible-label: root.text;
                 accessible-checkable: true;
                 accessible-checked: root.on;
-                accessible-action-default => { root.toggled(); }
+                accessible-action-default => { root.press(); }
+                property <int> returns: Return.count;
+                changed returns => {
+                    if (root.place != "" && Return.place == root.place) {
+                        self.focus();
+                    }
+                }
                 key-pressed(event) => {
                     if (event.text == Key.Return || event.text == " ") {
-                        root.toggled();
+                        root.press();
                         return accept;
                     }
                     return reject;
@@ -272,12 +304,12 @@ export component Switch inherits HorizontalLayout {
                 width: root.width + 8px;
                 height: 34px;
                 mouse-cursor: pointer;
-                clicked => { root.toggled(); }
+                clicked => { root.press(); }
             }
         }
     }
 
-    Text {
+    if !root.bare: Text {
         text: root.text;
         color: Theme.mist;
         font-size: 15px;

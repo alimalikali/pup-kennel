@@ -153,6 +153,32 @@ pub enum CloseError {
     Store(#[from] StoreError),
 }
 
+/// An app did not quit.
+#[derive(Debug, thiserror::Error)]
+pub enum QuitError {
+    /// It is not open.
+    #[error("{0} is not open any more")]
+    NotOpen(String),
+    /// It was asked and is still there. It may ask about unsaved work.
+    #[error("{0} is still open. It may be asking about unsaved work, so look at its window first")]
+    StillOpen(String),
+    /// Kennel would end with it.
+    #[error("Pup Kennel itself runs inside {0}, so it can't quit it")]
+    RunsKennel(String),
+    /// It could not be ended.
+    #[error(transparent)]
+    Terminate(#[from] TerminateError),
+    /// systemd did not answer.
+    #[error(transparent)]
+    Supervisor(#[from] SupervisorError),
+    /// The kernel did not answer.
+    #[error(transparent)]
+    Probe(#[from] ProbeError),
+    /// The saved projects could not be read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
 /// No single project fits what was typed.
 #[derive(Debug, thiserror::Error)]
 pub enum FindError {
@@ -205,4 +231,4 @@ macro_rules! from_look_error {
     )+};
 }
 
-from_look_error!(StartError, StopError, CloseError);
+from_look_error!(StartError, StopError, CloseError, QuitError);

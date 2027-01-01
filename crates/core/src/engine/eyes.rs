@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use super::{folders::KnownFolders, processor::ProcessorUse};
 use crate::{
     Exit, Overview, Port, Unit,
-    rules::{Facts, assemble},
+    rules::{AppProcesses, Facts, app_processes, assemble},
     store::Saved,
     traits::{Probe, ProbeError},
 };
@@ -37,7 +37,16 @@ impl Eyes {
 
     /// Put the last refresh together with everything else that is known.
     pub fn assemble(&self, saved: &Saved, units: &[Unit], past: &Past) -> Overview {
-        assemble(&Facts {
+        assemble(&self.facts(saved, units, past))
+    }
+
+    /// The processes of the app that [`Self::assemble`] lists by this name.
+    pub fn app(&self, saved: &Saved, units: &[Unit], name: &str) -> Option<AppProcesses> {
+        app_processes(&self.facts(saved, units, &Past::default()), name)
+    }
+
+    fn facts<'a>(&'a self, saved: &'a Saved, units: &'a [Unit], past: &'a Past) -> Facts<'a> {
+        Facts {
             probe: &*self.probe,
             folders: &self.folders,
             projects: &saved.projects,
@@ -48,6 +57,6 @@ impl Eyes {
             visitors: &past.visitors,
             uid: self.uid,
             home: &self.home,
-        })
+        }
     }
 }

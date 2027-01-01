@@ -3,4 +3,5 @@
 pub mod folder_picker;
 pub mod instance;
 pub mod launch;
+pub mod notify;
 pub mod worker;

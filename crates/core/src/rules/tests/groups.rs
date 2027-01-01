@@ -106,6 +106,15 @@ fn apps_have_the_names_that_people_know() {
         ("node", laptops::NODE, &["node", "scripts/seed.js"], laptops::LEDGERLY, "ledgerly"),
         ("cargo", "/home/ali/.cargo/bin/cargo", &["cargo", "build"], "/home/ali/Dev/api", "api"),
         ("node", laptops::NODE, &["node"], "/home/ali", "Node"),
+        ("mintUpdate", "/usr/bin/python3.12", &["mintUpdate"], "/home/ali", "MintUpdate"),
+        ("python3", "/usr/bin/python3.12", &["python3", "-I", "-c", "a = '/b/c'"], "/home/ali", "Python"),
+        (
+            "2.1.358",
+            "/home/ali/.local/share/claude/versions/2.1.358",
+            &["/home/ali/.local/share/claude/versions/2.1.358", "--daemon"],
+            "/",
+            "Claude Code",
+        ),
         ("redis-server", "/usr/bin/redis-server", &["redis-server *:6379"], "/home/ali", "Redis"),
     ] {
         assert_eq!(named(name, exe, args, cwd), expected, "{name} {args:?}");

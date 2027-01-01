@@ -1,3 +1,4 @@
+mod apps;
 mod closing;
 mod find;
 mod outcome;
@@ -10,7 +11,7 @@ use std::{
 };
 
 pub use self::outcome::{
-    CloseError, Closed, FindError, Ready, RemoveError, StartError, StartOptions, StopError,
+    CloseError, Closed, FindError, QuitError, Ready, RemoveError, StartError, StartOptions, StopError,
 };
 use super::{
     LookError,

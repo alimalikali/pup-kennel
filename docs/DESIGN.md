@@ -136,7 +136,7 @@ folder. So the owner of a project's port is known without reading `/proc/<pid>/f
 | --- | --- |
 | A project that Kennel runs | the project is stopped |
 | A dev server outside Kennel | the whole command that somebody typed is stopped |
-| Another program of the user | Kennel asks once, then stops that program |
+| Another program of the user | Kennel says what ends with it and asks, then stops that program |
 | A program of the system or of another user | nothing. Kennel shows the exact command, such as `sudo systemctl stop postgresql` |
 
 The whole command is the holder, then its parents for as long as they are helpers of the same project (package
@@ -147,6 +147,31 @@ AI tool, a browser that somebody looks at, `pm2` or anything of the desktop.
 
 Each process gets SIGTERM and 2 seconds, then SIGKILL, through a pidfd that was checked against the start time.
 Then Kennel waits up to 1 second for the port and reports who took it if it is taken again.
+
+## Quitting an app
+
+Quit sends SIGTERM only to the main process of an app, as closing its window would, so that it can save its work and end
+its own helpers. After 5 seconds Kennel says that the app is still open and offers Force quit. It never forces by itself.
+Force quit sends SIGKILL to every process of the app. "Linux and the rest" can't be quit, and neither can the app that
+Kennel itself runs in, such as the terminal around `kennel quit terminal`.
+
+## Questions before harm
+
+The window asks before it does something that can lose work or break something, and says what that is. On a question with
+a red button the keyboard starts on Cancel. It asks before
+
+- an app is quit or forced to quit. For a terminal, an AI tool or containers it adds what ends inside,
+- a project is forced to stop,
+- a port is closed whose holder is no project and no dev server,
+- a program that came with the system no longer starts at login.
+
+Projects and dev servers can be started again, so stopping them needs no question.
+
+## Programs that start at login
+
+They come from `~/.config/autostart` and the `autostart` folders in `$XDG_CONFIG_DIRS`. Kennel writes only to the first
+one. To switch off a program of the system it puts a changed copy there, which every desktop prefers to the original.
+Entries that a desktop hides from people are not listed.
 
 ## Dev servers outside Kennel
 
@@ -189,6 +214,11 @@ One sentence says what matters. The first rule that fits wins:
 A new topic must come first in three looks in a row before the sentence changes, or in two when it is more
 serious, so it does not flicker. When the old topic is over, the sentence changes at once.
 
+While nobody looks at the window, a sentence about memory, heat, disk or battery that is not calm also appears as a message
+on the desktop: once, and again when it gets worse or after half an hour. With the window hidden, Kennel looks every 30
+seconds for that. This needs the app to run, so after closing the window it works only with the icon in the panel. A
+switch on the page Laptop turns the messages off.
+
 ## Saved projects
 
 `~/.config/pup-kennel/projects.toml`, readable and editable by hand:
@@ -209,6 +239,7 @@ auto_sleep_minutes = 30
 
 [settings]
 tray_icon = false
+warnings = true
 ```
 
 Changes take a lock, read the file again, and replace it in one step. A file with a mistake is reported with its
@@ -216,7 +247,11 @@ line and never overwritten. `kennel import` reads the names saved by pup-portman
 
 ## The window
 
-It opens 1000x780, or smaller when the screen has less room: 88 units are left for a panel and the title bar, and 32
+Five pages: Overview, Projects, Ports, Apps and Laptop. Ctrl and 1 to 5 open them, and Ctrl+K goes to the search box,
+which is on every page. Below a width of 900 the sidebar shows only icons. Only the page in view exists, so more pages
+cost no memory. The icons are own lines on a grid of 24, drawn like the lines of the charts.
+
+It opens 1120x780, or smaller when the screen has less room: 88 units are left for a panel and the title bar, and 32
 beside it. It is never smaller than 680x450. So it fits into half of a screen of 1366 pixels, and above the panel on
 full HD at twice the size. On Wayland the compositor says how much room there is.
 
